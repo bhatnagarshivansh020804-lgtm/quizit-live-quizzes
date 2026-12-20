@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Feedback inbox – {app}</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/vendor/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div id="app-header"></div>
+  <div class="page no-rail">
+    <main>
+      <div class="dash-head">
+        <h1>Feedback inbox</h1>
+        <span class="pill" id="count"></span>
+        <span class="grow"></span>
+        <select class="input" id="filter" aria-label="Show" style="width:auto">
+          <option value="all">All messages</option>
+          <option value="unread">Unread</option>
+          <option value="Idea">Ideas</option>
+          <option value="Problem">Problems</option>
+          <option value="Praise">Praise</option>
+          <option value="Question">Questions</option>
+        </select>
+      </div>
+      <div id="mail-note"></div>
+      <div id="list"><div class="qz-loader" role="status"><span class="wordmark spin" aria-hidden="true"><span>Quiz</span><span class="bang"></span><span>t</span></span><span class="qz-loader-text">Loading feedback…</span></div></div>
+    </main>
+  </div>
+  <div id="app-footer"></div>
+  <script type="module" src="/js/admin.js"></script>
+</body>
+</html>

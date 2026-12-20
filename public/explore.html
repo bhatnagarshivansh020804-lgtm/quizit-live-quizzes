@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Explore free quizzes – {app}</title>
+  <meta name="description" content="Browse free public quizzes made by teachers and quiz hosts. Practise any of them online, or copy one and host it live with your class.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/vendor/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div id="app-header"></div>
+  <div class="page">
+    <main>
+      <section class="explore-hero">
+        <h1>Explore <span class="grad">free quizzes</span></h1>
+        <p>Quizzes shared by hosts. Practise any of them on your own, or copy one into your account to edit it and run it live.</p>
+        <div class="explore-tools">
+          <form class="search-box" id="search-form" role="search">
+            <input class="input" id="search" type="search" placeholder="Search quizzes" aria-label="Search quizzes" maxlength="100">
+          </form>
+          <select class="input" id="sort" aria-label="Sort" style="width:auto">
+            <option value="popular">Most played</option>
+            <option value="new">Newest</option>
+          </select>
+          <span class="grow"></span>
+          <span class="small muted" id="total"></span>
+        </div>
+        <div class="chips" id="chips" role="group" aria-label="Subjects"></div>
+      </section>
+
+      <div class="pub-grid" id="grid"></div>
+      <div class="center" style="margin-top:18px"><button class="btn" id="more" hidden>Show more</button></div>
+
+      <section id="admin-wrap" hidden style="margin-top:40px">
+        <div class="section-title"><h2>Reported quizzes</h2><span class="small muted">Visible only to admins</span></div>
+        <div class="results-list" id="admin-list"></div>
+      </section>
+
+      <div class="ad-section"><div class="ad-slot bottom" data-slot="bottom"></div></div>
+    </main>
+    <aside class="ad-rail"><div class="ad-slot side" data-slot="side"></div></aside>
+  </div>
+  <div id="app-footer"></div>
+  <script type="module" src="/js/explore.js"></script>
+</body>
+</html>

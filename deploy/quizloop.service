@@ -1,0 +1,34 @@
+# systemd service: keeps the app running, restarts it if it crashes, starts it on boot.
+# Installed by deploy/setup-ubuntu.sh to /etc/systemd/system/quizloop.service
+[Unit]
+Description=Quiz!t live quizzes
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=quizloop
+Group=quizloop
+WorkingDirectory=/opt/quizloop/app
+# Settings (GOOGLE_CLIENT_ID, SESSION_SECRET, ADSENSE_*, ...) live in this file, readable only by root and the app user
+EnvironmentFile=/opt/quizloop/app/.env
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=DATA_DIR=/opt/quizloop/data
+ExecStart=/usr/bin/node server/index.js
+Restart=always
+RestartSec=3
+
+# Hardening: the app can only write to its data folder
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/quizloop/data
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

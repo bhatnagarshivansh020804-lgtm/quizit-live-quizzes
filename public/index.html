@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{app} – Free live quizzes and polls from any file</title>
+  <meta name="description" content="Run live quizzes and polls for free. Turn a PDF, photo, Word, PowerPoint or Excel file of MCQs into a quiz, present it on a projector, and let people join with just their name.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/vendor/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div id="app-header"></div>
+
+  <div class="page">
+    <main>
+      <section class="hero">
+        <div>
+          <span class="eyebrow">Free for classrooms, trainings and events</span>
+          <h1>Run live quizzes from the files you already have.<br><span class="grad">Your audience joins with just a name.</span></h1>
+          <p class="lead">Upload a question paper as a PDF, a photo, a Word, PowerPoint or Excel file, and it becomes an editable quiz. Present it on the projector and move through it one question at a time.</p>
+
+          <div class="signin-box" id="signin-box">
+            <div id="google-btn"></div>
+            <div id="signed-in" hidden>
+              <a class="btn primary lg" href="/dashboard">Open my quizzes</a>
+            </div>
+            <div id="dev-login" class="dev-login" hidden>
+              <p><b>Developer mode.</b> Google sign-in is not configured (no GOOGLE_CLIENT_ID), so a local test login is shown instead.</p>
+              <form class="row" id="dev-form">
+                <input class="input grow" name="name" placeholder="Your name" value="Test Host" maxlength="40" style="width:auto">
+                <button class="btn primary" type="submit">Test sign-in</button>
+              </form>
+            </div>
+            <p class="small muted" id="signin-note" style="margin:0">Only hosts sign in. Participants never need an account.</p>
+          </div>
+
+          <div class="join-inline">
+            <label class="small" for="join-code" style="display:block;font-weight:550;margin-bottom:8px">Joining a session?</label>
+            <form class="join-box" id="join-form">
+              <input class="input" id="join-code" name="code" placeholder="Enter the code" maxlength="6" autocomplete="off" aria-label="Session code">
+              <button class="btn dark" type="submit">Join</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="hero-art" aria-hidden="true">
+          <div class="mock-screen">
+            <div class="bar-top"><i></i><i></i><i></i><span>Projector view</span></div>
+            <div class="scr">
+              <div class="mock-meta"><span>Question 3 of 10</span><span>Join with code <b style="color:var(--text);letter-spacing:.08em">K7PQ2X</b></span></div>
+              <div class="mock-q">Which planet is known as the Red Planet?</div>
+              <div class="mock-opts">
+                <div class="opt-bg-0"><b>A</b>Venus</div>
+                <div class="opt-bg-1"><b>B</b>Mars</div>
+                <div class="opt-bg-2"><b>C</b>Jupiter</div>
+                <div class="opt-bg-3"><b>D</b>Saturn</div>
+              </div>
+            </div>
+          </div>
+          <div class="mock-phone">
+            <div class="mock-meta"><span>Priya</span><span>2,140</span></div>
+            <div class="mini-q">Which planet is known as the Red Planet?</div>
+            <div class="mini-opt opt-bg-0">A&nbsp;&nbsp;Venus</div>
+            <div class="mini-opt opt-bg-1 sel">B&nbsp;&nbsp;Mars</div>
+            <div class="mini-opt opt-bg-2">C&nbsp;&nbsp;Jupiter</div>
+            <div class="mini-opt opt-bg-3">D&nbsp;&nbsp;Saturn</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="features">
+        <div class="feature">
+          <div class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg></div>
+          <h3>Import from any file</h3>
+          <p>PDFs, scanned pages, phone photos, screenshots, Word, PowerPoint, Excel and CSV. Questions, options and the answer key are read for you, including text inside images.</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div>
+          <h3>Made for the projector</h3>
+          <p>Presentation mode shows only the question and its options on the big screen. Answer counts, the key and your controls stay on your device.</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5.5v13l10-6.5z"/></svg></div>
+          <h3>You set the pace</h3>
+          <p>A question reaches every phone only when you start it. Reveal the answer, show standings, then move on. Works with a presentation clicker.</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/></svg></div>
+          <h3>No sign-up to join</h3>
+          <p>Participants scan the QR code or type the code, enter a name and they are in. Each session link stops working once it ends.</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5v1a3 3 0 0 0 3 3M16 6h3v1a3 3 0 0 1-3 3"/><path d="M12 13v4M8.5 20h7M10 17h4"/></svg></div>
+          <h3>Leaderboards that stay</h3>
+          <p>Scores reward speed and streaks. Final standings are saved to your account with a per-question breakdown and a CSV export.</p>
+        </div>
+        <div class="feature">
+          <div class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg></div>
+          <h3>Six question types</h3>
+          <p>Single and multiple choice, true or false, polls, typed answers and word clouds, each with its own timer, points and explanation.</p>
+        </div>
+      </section>
+
+      <section class="home-section" id="explore-wrap" hidden>
+        <div class="home-explore-head">
+          <div class="grow">
+            <h2>Quizzes shared by the community</h2>
+            <p>Practise one now, or copy it and host it live with your class.</p>
+          </div>
+          <a class="btn" href="/explore">Browse all</a>
+        </div>
+        <div class="pub-grid" id="explore-grid"></div>
+      </section>
+
+      <section class="home-section">
+        <h2>How it works</h2>
+        <p class="sub">From a question paper to a live session in about a minute.</p>
+        <ol class="steps">
+          <li><b>Sign in with Google</b><span>Only the host needs an account.</span></li>
+          <li><b>Import or write questions</b><span>Check the generated questions and adjust anything.</span></li>
+          <li><b>Go live and present</b><span>Put the projector view up. People join from the code or QR.</span></li>
+          <li><b>Run it question by question</b><span>Results are saved and can be downloaded.</span></li>
+        </ol>
+      </section>
+
+      <section class="home-section fb-section" id="feedback">
+        <div class="fb-intro">
+          <h2>Tell us what you think</h2>
+          <p class="sub">Found a bug, missing a feature, or just enjoyed a quiz? Your message goes straight to the person who builds this site.</p>
+        </div>
+        <div class="card" id="feedback-box"></div>
+      </section>
+
+      <div class="ad-section"><div class="ad-slot bottom" data-slot="bottom"></div></div>
+    </main>
+    <aside class="ad-rail"><div class="ad-slot side" data-slot="side"></div></aside>
+  </div>
+
+  <div id="app-footer"></div>
+  <script type="module" src="/js/home.js"></script>
+</body>
+</html>

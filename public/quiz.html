@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{qtitle} – {app}</title>
+  <meta name="description" content="{qdesc}">
+  <meta property="og:title" content="{qtitle}">
+  <meta property="og:description" content="{qdesc}">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/vendor/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div id="app-header"></div>
+  <div class="page">
+    <main>
+      <div class="practice-wrap" id="app"><div class="qz-loader" role="status"><span class="wordmark spin" aria-hidden="true"><span>Quiz</span><span class="bang"></span><span>t</span></span><span class="qz-loader-text">Loading quiz…</span></div></div>
+      <div class="ad-section" id="ad-bottom"><div class="ad-slot bottom" data-slot="bottom"></div></div>
+    </main>
+    <aside class="ad-rail"><div class="ad-slot side" data-slot="side"></div></aside>
+  </div>
+  <div id="app-footer"></div>
+  <script type="module" src="/js/practice.js"></script>
+</body>
+</html>

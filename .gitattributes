@@ -1,0 +1,10 @@
+# Store text with LF line endings (the server runs on Linux); never touch binary files
+* text=auto eol=lf
+*.pdf binary
+*.jpg binary
+*.jpeg binary
+*.png binary
+*.docx binary
+*.pptx binary
+*.xlsx binary
+*.woff2 binary

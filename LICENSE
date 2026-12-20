@@ -1,0 +1,9 @@
+Copyright (c) 2026 the author of Quiz!t. All rights reserved.
+
+This source code is published for viewing only. No permission is granted to
+copy, modify, distribute, sublicense, host or otherwise use this software or
+any part of it, in source or compiled form, without prior written permission
+from the copyright holder.
+
+Third-party libraries used by this project (listed in package.json) keep their
+own licenses.

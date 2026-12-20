@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hosting – {app}</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/vendor/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="live-body">
+  <div id="app-header"></div>
+  <div id="conn" class="conn-banner" hidden>Reconnecting…</div>
+  <main class="stage" id="stage"><div class="qz-loader" role="status"><span class="wordmark spin" aria-hidden="true"><span>Quiz</span><span class="bang"></span><span>t</span></span><span class="qz-loader-text">Connecting…</span></div></main>
+  <div class="ad-bottom-wrap" id="ad-wrap" hidden><div class="ad-slot bottom" data-slot="bottom"></div></div>
+  <div class="host-controls"><div class="inner" id="controls"></div></div>
+  <script src="/socket.io/socket.io.min.js"></script>
+  <script src="/vendor/qrcode.js"></script>
+  <script type="module" src="/js/host.js"></script>
+</body>
+</html>

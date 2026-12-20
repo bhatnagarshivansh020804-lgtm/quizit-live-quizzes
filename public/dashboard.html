@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quizzes – {app}</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/vendor/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div id="app-header"></div>
+  <div class="page">
+    <main>
+      <div id="live-wrap" hidden>
+        <div class="section-title"><h2>Live now</h2></div>
+        <div class="live-list" id="live-list"></div>
+      </div>
+
+      <div class="dash-head">
+        <h1>Quizzes and polls</h1>
+        <span class="grow"></span>
+        <span id="head-actions" class="row"></span>
+      </div>
+      <div id="quiz-list"><div class="qz-loader" role="status"><span class="wordmark spin" aria-hidden="true"><span>Quiz</span><span class="bang"></span><span>t</span></span><span class="qz-loader-text">Loading your quizzes…</span></div></div>
+
+      <div id="results-wrap" hidden style="margin-top:40px">
+        <div class="section-title"><h2>Past results</h2><span class="small muted">Final standings of each session you ran</span></div>
+        <div class="results-list" id="results-list"></div>
+      </div>
+
+      <div class="ad-section"><div class="ad-slot bottom" data-slot="bottom"></div></div>
+    </main>
+    <aside class="ad-rail"><div class="ad-slot side" data-slot="side"></div></aside>
+  </div>
+  <div id="app-footer"></div>
+  <script type="module" src="/js/dashboard.js"></script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Edit quiz – {app}</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/vendor/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div id="app-header"></div>
+  <div class="page">
+    <main>
+      <div class="editor-top">
+        <a class="btn ghost icon" href="/dashboard" id="back-btn" title="Back to quizzes" aria-label="Back to quizzes"></a>
+        <input class="input title-input" id="title" maxlength="120" placeholder="Quiz title" aria-label="Quiz title">
+        <span class="save-state" id="save-state" aria-live="polite"></span>
+        <button class="btn" id="share-btn">Private</button>
+        <button class="btn" id="settings-btn">Settings</button>
+        <button class="btn" id="import-btn">Import</button>
+        <button class="btn primary" id="live-btn">Go live</button>
+      </div>
+      <div class="editor">
+        <aside class="card q-tabs">
+          <div class="row spread" style="padding:2px 6px 8px"><span class="eyebrow">Questions <span id="q-count"></span></span></div>
+          <div class="q-tabs-list" id="tabs"></div>
+          <div class="q-tabs-foot">
+            <button class="btn sm" id="add-btn">Add question</button>
+            <button class="btn sm ghost" id="import-btn-2">Import from file</button>
+          </div>
+        </aside>
+        <section class="card q-panel" id="panel"><div class="qz-loader" role="status"><span class="wordmark spin" aria-hidden="true"><span>Quiz</span><span class="bang"></span><span>t</span></span><span class="qz-loader-text">Opening quiz…</span></div></section>
+      </div>
+      <div class="ad-section"><div class="ad-slot bottom" data-slot="bottom"></div></div>
+    </main>
+    <aside class="ad-rail"><div class="ad-slot side" data-slot="side"></div></aside>
+  </div>
+  <div id="app-footer"></div>
+  <script type="module" src="/js/editor.js"></script>
+</body>
+</html>
