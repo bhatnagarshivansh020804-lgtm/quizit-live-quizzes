@@ -39,30 +39,18 @@ Running it from your own PC at home is possible but not recommended: it must sta
 3. **Credentials → Create credentials → OAuth client ID → Web application**. Authorized JavaScript origins: `https://yourdomain` (and `http://localhost:3000` for testing on your PC).
 4. Copy the **Client ID**.
 
-## Step 3. Upload the project
-
-On your Windows PC, in the project folder (PowerShell), pack everything except installed libraries and local data:
-
-```powershell
-tar -czf ..\quizloop.tgz --exclude=node_modules --exclude=data --exclude=.env --exclude=.claude .
-```
-
-```powershell
-scp ..\quizloop.tgz root@YOUR_SERVER_IP:/root/
-```
-
-Then log in to the server:
+## Step 3. Log in to the server
 
 ```powershell
 ssh root@YOUR_SERVER_IP
 ```
 
-## Step 4. Run the setup script (on the server)
+## Step 4. Download the code and run the setup script (on the server)
 
 ```bash
-mkdir -p /root/quizloop && tar -xzf /root/quizloop.tgz -C /root/quizloop
-cd /root/quizloop
-sudo bash deploy/setup-ubuntu.sh yourdomain.com you@example.com
+apt-get update && apt-get install -y git
+git clone https://github.com/bhatnagarshivansh020804-lgtm/quizit-live-quizzes.git /root/quizit
+sudo bash /root/quizit/deploy/setup-ubuntu.sh yourdomain.com you@example.com
 ```
 
 It installs Node.js 22, Nginx, Certbot and a firewall, creates a locked-down `quizloop` user, starts the app as a service that restarts by itself, gets the HTTPS certificate and schedules a nightly backup. It also generates `SESSION_SECRET` and sets `PUBLIC_URL` for you.
@@ -153,21 +141,16 @@ If many of your users are school children under 13, tell AdSense your content is
 
 ## Publishing updates later
 
-Make your changes on the PC, test them with `npm start`, then pack and upload again:
+Make your changes on the PC, test them with `npm start`, then push them to GitHub:
 
 ```powershell
-tar -czf ..\quizloop.tgz --exclude=node_modules --exclude=data --exclude=.env --exclude=.claude .
+git add -A; git commit -m "Describe what changed"; git push
 ```
 
-```powershell
-scp ..\quizloop.tgz root@YOUR_SERVER_IP:/root/
-```
-
-On the server:
+Then log in to the server and run the update script. It downloads the new code from GitHub:
 
 ```bash
-rm -rf /root/quizloop && mkdir -p /root/quizloop && tar -xzf /root/quizloop.tgz -C /root/quizloop
-sudo bash /root/quizloop/deploy/update.sh
+sudo bash /root/quizit/deploy/update.sh
 ```
 
 `update.sh` backs up the data first, keeps your `.env` and data, and restarts the app. A restart ends sessions that are live at that moment, so update between events.
