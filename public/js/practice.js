@@ -230,7 +230,8 @@ function results() {
           el('div', {}, el('div', { text: `${i + 1}. ${q.text}` }),
             el('div', { class: 'ans', text: `You: ${mine}${kind === 'bad' && key ? ` · Answer: ${key}` : ''}` })));
       }))),
-  ));
+  ), el('div', { class: 'ad-section ad-mid' }, el('div', { class: 'ad-slot content', 'data-slot': 'content' })));
+  mountAds(view());
 }
 
 function animateRing(ring, pct) {

@@ -288,6 +288,8 @@ function leaderboardScreen(s, final) {
     final ? el('div', { class: 'row', style: { marginTop: '22px', justifyContent: 'center' } },
       el('a', { class: 'btn', href: '/', text: 'Make your own quiz for free' }),
       el('button', { class: 'btn ghost', onclick: () => import('./feedback.js').then((m) => m.openFeedback()) }, icon('share', 15), 'Send feedback')) : null,
+    // the quiz is over, so an ad here can't be tapped by mistake while answering
+    final ? el('div', { class: 'ad-section ad-mid' }, el('div', { class: 'ad-slot content', 'data-slot': 'content' })) : null,
   );
 }
 
@@ -320,6 +322,7 @@ function render(s) {
       default: node = waiting('Please wait…');
     }
     if (animate) show(node); else view().replaceChildren(node);
+    if (s.phase === 'ended') mountAds(view());
   }
   startTick();
 }

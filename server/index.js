@@ -24,6 +24,7 @@ const config = {
   adsenseClient: process.env.ADSENSE_CLIENT || '',
   adsenseSlotSide: process.env.ADSENSE_SLOT_SIDE || '',
   adsenseSlotBottom: process.env.ADSENSE_SLOT_BOTTOM || '',
+  adsenseSlotContent: process.env.ADSENSE_SLOT_CONTENT || '',
   maxQuizzesPerUser: Number(process.env.MAX_QUIZZES_PER_USER) || 200,
   // Google accounts (comma-separated emails) that can review reported public quizzes
   adminEmails: String(process.env.ADMIN_EMAILS || '').toLowerCase().split(',').map((s) => s.trim()).filter(Boolean),
@@ -92,6 +93,7 @@ app.get('/api/config', (req, res) => {
       client: config.adsenseClient,
       slotSide: config.adsenseSlotSide,
       slotBottom: config.adsenseSlotBottom,
+      slotContent: config.adsenseSlotContent,
     },
   });
 });

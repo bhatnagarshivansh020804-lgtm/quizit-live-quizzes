@@ -19,7 +19,18 @@ if [[ $EUID -ne 0 ]]; then echo "Run with sudo."; exit 1; fi
 
 echo "==> System packages"
 apt-get update -y
-apt-get install -y ca-certificates curl gnupg nginx certbot python3-certbot-nginx ufw rsync
+# Oracle Cloud's Ubuntu images manage the firewall with iptables rules; other clouds get ufw
+ORACLE_FW=0
+if [[ -f /etc/iptables/rules.v4 ]] && command -v netfilter-persistent >/dev/null; then ORACLE_FW=1; fi
+apt-get install -y ca-certificates curl gnupg nginx certbot python3-certbot-nginx rsync git
+if [[ $ORACLE_FW -eq 0 ]]; then apt-get install -y ufw; fi
+
+# Small free servers (1 GB memory) need a swap file so installs don't run out of memory
+if [[ $(free -m | awk '/^Mem:/{print $2}') -lt 2000 ]] && ! swapon --show | grep -q .; then
+  echo "==> Adding a 2 GB swap file"
+  fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+  grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
 
 if ! command -v node >/dev/null || [[ "$(node -p 'process.versions.node.split(".")[0]')" -lt 22 ]]; then
   echo "==> Node.js 22 (official NodeSource repository)"
@@ -61,9 +72,17 @@ rm -f /etc/nginx/sites-enabled/default
 nginx -t && systemctl reload nginx
 
 echo "==> Firewall (SSH, HTTP, HTTPS only)"
-ufw allow OpenSSH
-ufw allow 'Nginx Full'
-ufw --force enable
+if [[ $ORACLE_FW -eq 1 ]]; then
+  for port in 80 443; do
+    iptables -C INPUT -p tcp --dport $port -m state --state NEW -j ACCEPT 2>/dev/null || \
+      iptables -I INPUT 1 -p tcp --dport $port -m state --state NEW -j ACCEPT
+  done
+  netfilter-persistent save
+else
+  ufw allow OpenSSH
+  ufw allow 'Nginx Full'
+  ufw --force enable
+fi
 
 echo "==> HTTPS certificate (needs the domain's DNS already pointing at this server)"
 DOMAINS=(-d "$DOMAIN")

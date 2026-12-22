@@ -45,7 +45,7 @@ Old binary Office files (.doc, .ppt, .xls) can't be read in the browser — user
 1. Put the site online on your own domain first (AdSense needs a real site with content, privacy policy and terms — included).
 2. Apply at https://adsense.google.com and add your site.
 3. Turn **Auto ads off**, then create two **Display ad units** with **Fixed** size: 300×250 (side) and 468×60 (bottom; phones automatically get 320×50).
-4. Fill `ADSENSE_CLIENT` (ca-pub-…), `ADSENSE_SLOT_SIDE`, `ADSENSE_SLOT_BOTTOM` in `.env`. The server automatically serves `/ads.txt`.
+4. Fill `ADSENSE_CLIENT` (ca-pub-…), `ADSENSE_SLOT_SIDE`, `ADSENSE_SLOT_BOTTOM`, `ADSENSE_SLOT_CONTENT` in `.env`. The server automatically serves `/ads.txt`.
 5. In AdSense, turn on the Google-certified consent message (Privacy & messaging) for EU/UK visitors.
 6. Edit the contact email in `public/privacy.html` and `public/terms.html`.
 

@@ -304,22 +304,31 @@ export async function logout() {
 }
 
 // ---------- ads ----------
-// Ads only ever go into elements with class "ad-slot" placed in side rails or the page bottom,
-// never inside question or answer areas. Small fixed sizes keep them unobtrusive:
-// side 300×250 (only on wide screens), bottom 468×60 (320×50 on phones).
+// Ads only ever go into elements with class "ad-slot": the side rail, the page bottom, and
+// "content" spots between sections of browsing pages (home, Explore, results screens).
+// Never inside a question, next to answer buttons, or on the projector.
+//   side:    300×600 on tall screens, else 300×250 (wide screens only)
+//   bottom:  728×90 on wide screens, 468×60 on tablets, 320×100 on phones
+//   content: 336×280, or 300×250 on phones
 let adScriptLoaded = false;
-function adSize(kind) {
-  if (kind === 'side') return [300, 250];
-  return window.matchMedia('(max-width: 520px)').matches ? [320, 50] : [468, 60];
+const mq = (q) => window.matchMedia(q).matches;
+// sizes are picked from the room the slot actually has, so an ad is never cut off
+function adSize(kind, slot) {
+  const room = (slot.parentElement?.clientWidth || window.innerWidth) || 320;
+  if (kind === 'side') return mq('(min-height: 820px)') ? [300, 600] : [300, 250];
+  if (kind === 'content') return room >= 336 ? [336, 280] : [300, 250];
+  if (room >= 728) return [728, 90];
+  if (room >= 468 && !mq('(max-width: 520px)')) return [468, 60];
+  return [320, 100];
 }
 export async function mountAds(root = document) {
   const cfg = await getConfig();
   const slots = $$('.ad-slot:not([data-mounted])', root);
   for (const slot of slots) {
     slot.dataset.mounted = '1';
-    const kind = slot.dataset.slot; // "side" | "bottom"
-    const slotId = kind === 'side' ? cfg.ads.slotSide : cfg.ads.slotBottom;
-    const [w, h] = adSize(kind);
+    const kind = slot.dataset.slot; // "side" | "bottom" | "content"
+    const slotId = kind === 'side' ? cfg.ads.slotSide : kind === 'content' ? (cfg.ads.slotContent || cfg.ads.slotBottom) : cfg.ads.slotBottom;
+    const [w, h] = adSize(kind, slot);
     if (!cfg.ads.client || !slotId) {
       if (cfg.devLogin) {
         slot.append(el('span', { class: 'ad-label', text: 'Advertisement' }),

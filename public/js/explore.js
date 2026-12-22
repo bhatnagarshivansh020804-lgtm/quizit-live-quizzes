@@ -12,10 +12,17 @@ async function load(append = false) {
   const qs = new URLSearchParams({ q: state.q, category: state.category, sort: state.sort, limit: PAGE, offset: state.offset });
   const { quizzes, total } = await api('/api/public/quizzes?' + qs);
   if (my !== seq) return; // a newer search started
-  const cards = quizzes.map((q, i) => pubCard(q, i));
+  const start = state.offset;
+  // one ad spot after the 8th card, then after every 12 more (only between cards, never inside one)
+  const cards = quizzes.flatMap((q, i) => {
+    const n = start + i + 1;
+    const card = pubCard(q, i);
+    return n % 12 === 8 ? [card, el('div', { class: 'ad-infeed' }, el('div', { class: 'ad-slot content', 'data-slot': 'content' }))] : [card];
+  });
   if (append) $('#grid').append(...cards); else $('#grid').replaceChildren(...cards);
   if (!total) $('#grid').replaceChildren(emptyExplore(state.q || state.category ? 'No public quizzes match. Try another word or subject.' : 'No one has shared a quiz yet. Make yours public from its settings and it will show up here.'));
   state.offset += quizzes.length;
+  mountAds($('#grid'));
   $('#more').hidden = state.offset >= total;
   $('#total').textContent = total ? `${total.toLocaleString()} quiz${total === 1 ? '' : 'zes'}` : '';
   const url = new URLSearchParams();

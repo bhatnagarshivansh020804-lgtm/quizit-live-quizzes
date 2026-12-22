@@ -234,6 +234,8 @@ kbd { font: inherit; font-size: .75rem; padding: 1px 6px; border: 1px solid var(
 .ad-placeholder { display: grid; place-items: center; max-width: 100%; border: 1px dashed var(--border-strong); border-radius: 6px; color: #a1a5ac; font-size: .72rem; background: repeating-linear-gradient(135deg, transparent 0 8px, rgba(0, 0, 0, .018) 8px 16px); }
 .ad-bottom-wrap { padding: 10px 16px 14px; }
 .ad-section { margin-top: 36px; }
+.ad-mid { margin: 36px 0; }
+.ad-infeed { grid-column: 1 / -1; padding: 6px 0; }
 
 /* =========================================================================
    Landing page

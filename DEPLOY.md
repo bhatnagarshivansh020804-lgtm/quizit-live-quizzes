@@ -97,15 +97,17 @@ ls /opt/quizloop/backups             # nightly backups
 
 1. Sign up at https://adsense.google.com with the Google account that should receive the money. Add your site and paste the verification snippet if asked. (The site already serves `/ads.txt` once `ADSENSE_CLIENT` is set.)
 2. Wait for approval (days to a few weeks).
-3. **Turn Auto ads OFF** for your site (Ads → By site → edit). Auto ads would insert anchor and full-screen "vignette" ads anywhere, including between questions. This app places ads only in its own two slots.
-4. Create two **Display ads** with **Fixed** size:
-   - Side: 300 × 250 (shown only on wide screens, never on phones)
-   - Bottom: 468 × 60 (the app switches to 320 × 50 on phones)
+3. **Turn Auto ads OFF** for your site (Ads → By site → edit). Auto ads would insert anchor and full-screen "vignette" ads anywhere, including between questions. This app places ads only in its own slots.
+4. Create three **Display ads** (choose **Responsive**; the app sets the exact size itself from the space available):
+   - **Side**: 300 × 600 on taller screens, else 300 × 250. Only on wide screens, never on phones.
+   - **Bottom**: 728 × 90 on wide screens, 468 × 60 on tablets, 320 × 100 on phones.
+   - **Content**: 336 × 280 (300 × 250 on small phones). Placed between sections of browsing pages: the home page, Explore (between quiz cards), the dashboard, and the score screens after a quiz ends. Never inside a question, next to answer buttons, or on the projector.
 5. Put the IDs in `/opt/quizloop/app/.env`, then `systemctl restart quizloop`:
    ```
    ADSENSE_CLIENT=ca-pub-1234567890123456
    ADSENSE_SLOT_SIDE=1111111111
    ADSENSE_SLOT_BOTTOM=2222222222
+   ADSENSE_SLOT_CONTENT=3333333333
    ```
 6. **Privacy & messaging → European regulations message**: create and publish Google's consent message. It is required for visitors from the EEA, UK and Switzerland.
 7. **Payments**: add your bank account and tax details. Google mails a PIN to your address once you reach the verification threshold. Payment is sent monthly once your balance passes the payment threshold (about US$100 or the local-currency equivalent; check the current figure for your country in AdSense).
@@ -196,7 +198,7 @@ Typical page RPM ranges (rough industry figures for education sites, for compari
 
 Your setup earns at the lower end of these ranges:
 
-- The slots are small. The 300 × 250 side unit earns well, but 468 × 60 and 320 × 50 banners earn less than large units, and the side unit only shows on wide screens.
+- The big units (300 × 600, 336 × 280) earn the most, but the side unit only shows on wide screens and the content unit only on browsing and score pages.
 - The bottom ad is hidden on phones while a question is open, which is most of the time.
 - Students often use ad blockers on laptops.
 
