@@ -1,0 +1,25 @@
+# Render reads this file when you create the site from this repository (New > Blueprint).
+# Values marked "sync: false" are secrets: Render asks for them, and they are never stored on GitHub.
+services:
+  - type: web
+    name: quizit
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: APP_NAME
+        value: Quiz!t
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_EMAILS
+        sync: false

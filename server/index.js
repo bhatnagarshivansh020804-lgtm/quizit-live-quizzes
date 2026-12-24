@@ -2,6 +2,7 @@ const path = require('path');
 const crypto = require('crypto');
 const http = require('http');
 const express = require('express');
+const compression = require('compression');
 const { Server } = require('socket.io');
 
 try { process.loadEnvFile(path.join(__dirname, '..', '.env')); } catch { /* no .env file: use real env vars */ }
@@ -12,10 +13,14 @@ const { createLive } = require('./live');
 const { cleanQuiz, cleanQuestion, CATEGORIES } = require('./validate');
 
 const PORT = Number(process.env.PORT) || 3000;
+// Lecture mode (scripts/lecture.js): a second port for the temporary join link. Requests arriving
+// there can only join and play. Hosting works only on PORT, which is then bound to this computer.
+const JOIN_PORT = Number(process.env.JOIN_PORT) || 0;
+const isOutside = (req) => JOIN_PORT > 0 && req.socket.localPort === JOIN_PORT;
 const isProd = process.env.NODE_ENV === 'production';
 const config = {
   appName: process.env.APP_NAME || 'Quiz!t',
-  publicUrl: process.env.PUBLIC_URL || `http://localhost:${PORT}`,
+  publicUrl: process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`,
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   sessionSecret: process.env.SESSION_SECRET || '',
   secureCookies: isProd,
@@ -59,14 +64,19 @@ if (!config.sessionSecret) {
   config.sessionSecret = fs.readFileSync(file, 'utf8').trim();
 }
 
-store.load();
+if (process.env.RENDER && !process.env.DATABASE_URL) {
+  console.error('DATABASE_URL must be set on Render: files saved there are wiped at every restart.');
+  process.exit(1);
+}
+
 const auth = createAuth(config);
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { maxHttpBufferSize: 64 * 1024 });
-const live = createLive(io, { store, auth, publicUrl: config.publicUrl });
+const live = createLive(io, { store, auth, getPublicUrl: () => config.publicUrl, isOutside });
 
-app.set('trust proxy', 1);
+// Render puts more than one proxy in front, and the visitor's address comes first in the list
+app.set('trust proxy', process.env.RENDER ? true : 1);
 app.disable('x-powered-by');
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -75,6 +85,18 @@ app.use((req, res, next) => {
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   next();
 });
+app.get('/healthz', (req, res) => res.type('text').send('ok'));
+app.use(compression());
+const OUTSIDE_OK = /^\/(join(\/[^/]*)?|api\/config|api\/me|api\/sessions\/[^/]+|css\/.*|js\/.*|vendor\/fonts\/.*|favicon[^/]*|privacy|terms)$/;
+app.use((req, res, next) => {
+  if (!isOutside(req)) return next();
+  delete req.headers.cookie; // never signed in through the join link
+  if (req.path === '/') return res.redirect('/join');
+  const read = req.method === 'GET' || req.method === 'HEAD';
+  if ((read && OUTSIDE_OK.test(req.path) && !/%|\.\./.test(req.path)) || (req.method === 'POST' && req.path === '/api/feedback')) return next();
+  if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Not found.' });
+  return res.status(404).sendFile(path.join(PUB, '404.html'));
+});
 app.use(express.json({ limit: '2mb' }));
 app.use(auth.attachUser);
 
@@ -82,11 +104,11 @@ const PUB = path.join(__dirname, '..', 'public');
 const page = (name) => (req, res) => res.sendFile(path.join(PUB, name));
 
 // ---------- public config ----------
-app.get('/api/config', (req, res) => {
-  res.json({
+function publicConfig(req) {
+  return {
     appName: config.appName,
     googleClientId: config.googleClientId,
-    devLogin: config.devLogin,
+    devLogin: config.devLogin && !isOutside(req),
     categories: CATEGORIES,
     minPublicQuestions: store.MIN_PUBLIC_QUESTIONS,
     ads: {
@@ -95,8 +117,9 @@ app.get('/api/config', (req, res) => {
       slotBottom: config.adsenseSlotBottom,
       slotContent: config.adsenseSlotContent,
     },
-  });
-});
+  };
+}
+app.get('/api/config', (req, res) => res.json(publicConfig(req)));
 
 app.get('/ads.txt', (req, res) => {
   if (!config.adsenseClient) return res.status(404).type('text').send('');
@@ -369,7 +392,20 @@ app.get('/dashboard', auth.requirePage, page('dashboard.html'));
 app.get('/editor', auth.requirePage, page('editor.html'));
 app.get('/host/:code', auth.requirePage, page('host.html'));
 app.get('/present/:code', auth.requirePage, page('host.html')); // projector window (host only)
-app.get(['/join', '/join/:code'], page('play.html'));
+let joinPage = null;
+app.get(['/join', '/join/:code'], (req, res, next) => {
+  if (!isOutside(req) && !isProd) return next();
+  try {
+    joinPage ||= require('./join-page').buildJoinPage(publicConfig(req));
+  } catch (err) {
+    console.error(err.message);
+    return next(); // the normal page still works, just with more requests
+  }
+  const gzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+  res.type('html').set('Vary', 'Accept-Encoding').set('Cache-Control', 'private, max-age=600');
+  if (gzip) res.set('Content-Encoding', 'gzip');
+  return res.send(gzip ? joinPage.gzip : joinPage.plain);
+}, page('play.html'));
 app.get('/explore', page('explore.html'));
 app.get('/admin/feedback', auth.requirePage, page('admin.html'));
 // Public quiz page: the title and description go into the HTML so link previews and search engines see them
@@ -396,6 +432,15 @@ app.get('/sitemap.xml', (req, res) => {
 app.get('/privacy', page('privacy.html'));
 app.get('/terms', page('terms.html'));
 
+// Large library files are compressed once, by "npm run build", instead of on every request
+const GZ_DIR = path.join(__dirname, '..', '.cache', 'gz');
+app.use('/vendor', (req, res, next) => {
+  const name = req.path.slice(1).replaceAll('/', '__');
+  const file = path.join(GZ_DIR, name + '.gz');
+  if (!/^[\w.-]+$/.test(name) || !/\bgzip\b/.test(req.headers['accept-encoding'] || '') || !require('fs').existsSync(file)) return next();
+  res.type(path.extname(name));
+  return res.sendFile(file, { dotfiles: 'allow', maxAge: '30d', headers: { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } });
+});
 // pdf.js is served straight from node_modules so the browser can read PDFs locally
 app.use('/vendor/pdfjs', express.static(path.join(__dirname, '..', 'node_modules', 'pdfjs-dist', 'build'), { maxAge: '7d' }));
 app.get('/vendor/qrcode.js', (req, res) => res.sendFile(path.join(__dirname, '..', 'node_modules', 'qrcode-generator', 'qrcode.js'), { maxAge: '7d' }));
@@ -426,14 +471,40 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Something went wrong.' });
 });
 
-server.listen(PORT, () => {
+if (JOIN_PORT) {
+  const joinServer = http.createServer(app);
+  io.attach(joinServer);
+  joinServer.listen(JOIN_PORT, '127.0.0.1');
+}
+
+const ready = store.load().then(() => server.listen(PORT, JOIN_PORT ? '127.0.0.1' : undefined, () => {
   console.log(`${config.appName} running at ${config.publicUrl}`);
   if (config.devLogin) console.log('Dev login is ON (no GOOGLE_CLIENT_ID set). Set GOOGLE_CLIENT_ID for real Google sign-in.');
+})).catch((err) => {
+  console.error('Could not start:', err.message);
+  process.exit(1);
 });
 
+let stopping = false;
 for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, () => {
-    store.flush();
+  process.on(sig, async () => {
+    if (stopping) return;
+    stopping = true;
+    live.archiveAll();
+    setTimeout(() => process.exit(1), 20_000).unref(); // hosts allow about 30 seconds
+    // a brief database problem is worth a few tries before giving up
+    for (let i = 0; i < 5; i++) {
+      try { await store.flush(); break; } catch { await new Promise((r) => setTimeout(r, 1500)); }
+    }
     process.exit(0);
   });
 }
+
+module.exports = {
+  ready,
+  live,
+  setPublicUrl(url) {
+    config.publicUrl = url;
+    live.refreshHosts();
+  },
+};

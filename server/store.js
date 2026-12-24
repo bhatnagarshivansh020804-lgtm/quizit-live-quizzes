@@ -1,5 +1,7 @@
-// Tiny JSON-file database. Good for a single server instance.
-// For heavy traffic, swap these functions for a real database (Postgres, MongoDB, Firestore...).
+// The database. Everything is kept in memory for speed and saved as documents:
+//   DATABASE_URL set  -> a Postgres database (see pg-storage.js)
+//   otherwise         -> one JSON file in DATA_DIR (local use, or a server with its own disk)
+// Both assume a single running copy of the site.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -7,11 +9,16 @@ const crypto = require('crypto');
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 
-let db = { users: {}, quizzes: {}, results: {} };
+let db = { users: {}, quizzes: {}, results: {}, feedback: {} };
 const MAX_RESULTS_PER_HOST = 100;
 let saveTimer = null;
+let pg = null;
 
-function load() {
+async function load() {
+  if (process.env.DATABASE_URL) {
+    pg = require('./pg-storage').createPgStorage(process.env.DATABASE_URL);
+    return pg.start(db);
+  }
   fs.mkdirSync(DATA_DIR, { recursive: true });
   if (fs.existsSync(DB_FILE)) {
     try {
@@ -27,12 +34,15 @@ function load() {
   }
 }
 
-function save() {
+// Call after changing or deleting db[kind][id].
+function save(kind, id) {
+  if (pg) return pg.changed(kind, id);
   clearTimeout(saveTimer);
   saveTimer = setTimeout(flush, 300);
 }
 
-function flush() {
+async function flush() {
+  if (pg) return pg.flush();
   clearTimeout(saveTimer);
   const tmp = DB_FILE + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(db));
@@ -56,7 +66,7 @@ function upsertUser({ sub, email, name, picture }) {
     createdAt: existing ? existing.createdAt : now,
     lastLoginAt: now,
   };
-  save();
+  save('users', id);
   return db.users[id];
 }
 
@@ -141,7 +151,7 @@ function bumpStat(id, key) {
   const q = db.quizzes[id];
   if (!q) return;
   q[key] = (q[key] || 0) + 1;
-  save();
+  save('quizzes', id);
 }
 
 // Visitors can flag a public quiz. After enough separate reports it is taken off the public list
@@ -154,7 +164,7 @@ function reportQuiz(id, reporterKey, reason) {
   if (q.reports.some((r) => r.by === reporterKey)) return true;
   q.reports.push({ by: reporterKey, reason: String(reason || '').slice(0, 300), at: Date.now() });
   if (q.reports.length >= HIDE_AFTER_REPORTS) q.hidden = true;
-  save();
+  save('quizzes', id);
   return true;
 }
 
@@ -163,7 +173,7 @@ function setHidden(id, hidden) {
   if (!q) return false;
   q.hidden = !!hidden;
   if (!hidden) q.reports = [];
-  save();
+  save('quizzes', id);
   return true;
 }
 
@@ -186,7 +196,7 @@ function createQuiz(ownerId, data) {
     ...data, id, ownerId, createdAt: now, updatedAt: now, timesHosted: 0,
     publishedAt: data.visibility === 'public' ? now : undefined,
   };
-  save();
+  save('quizzes', id);
   return db.quizzes[id];
 }
 
@@ -196,21 +206,21 @@ function updateQuiz(id, ownerId, data) {
   const now = Date.now();
   const publishedAt = data.visibility === 'public' && q.visibility !== 'public' ? now : q.publishedAt;
   db.quizzes[id] = { ...q, ...data, id, ownerId, updatedAt: now, publishedAt };
-  save();
+  save('quizzes', id);
   return db.quizzes[id];
 }
 
 function deleteQuiz(id, ownerId) {
   if (!getQuiz(id, ownerId)) return false;
   delete db.quizzes[id];
-  save();
+  save('quizzes', id);
   return true;
 }
 
 function markHosted(id) {
   if (db.quizzes[id]) {
     db.quizzes[id].timesHosted = (db.quizzes[id].timesHosted || 0) + 1;
-    save();
+    save('quizzes', id);
   }
 }
 
@@ -225,8 +235,11 @@ function saveResult(result) {
   const id = newId();
   db.results[id] = { ...result, id };
   const mine = Object.values(db.results).filter((r) => r.hostId === result.hostId).sort((a, b) => b.endedAt - a.endedAt);
-  for (const old of mine.slice(MAX_RESULTS_PER_HOST)) delete db.results[old.id];
-  save();
+  for (const old of mine.slice(MAX_RESULTS_PER_HOST)) {
+    delete db.results[old.id];
+    save('results', old.id);
+  }
+  save('results', id);
   return db.results[id];
 }
 
@@ -248,7 +261,7 @@ function getResult(id, hostId) {
 function deleteResult(id, hostId) {
   if (!getResult(id, hostId)) return false;
   delete db.results[id];
-  save();
+  save('results', id);
   return true;
 }
 
@@ -259,8 +272,11 @@ function addFeedback(item) {
   const id = newId();
   db.feedback[id] = { ...item, id, at: Date.now(), read: false };
   const all = Object.values(db.feedback).sort((a, b) => b.at - a.at);
-  for (const old of all.slice(MAX_FEEDBACK)) delete db.feedback[old.id];
-  save();
+  for (const old of all.slice(MAX_FEEDBACK)) {
+    delete db.feedback[old.id];
+    save('feedback', old.id);
+  }
+  save('feedback', id);
   return db.feedback[id];
 }
 function listFeedback() {
@@ -270,13 +286,13 @@ function updateFeedback(id, patch) {
   const f = db.feedback?.[id];
   if (!f) return false;
   if ('read' in patch) f.read = !!patch.read;
-  save();
+  save('feedback', id);
   return true;
 }
 function deleteFeedback(id) {
   if (!db.feedback?.[id]) return false;
   delete db.feedback[id];
-  save();
+  save('feedback', id);
   return true;
 }
 

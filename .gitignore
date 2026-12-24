@@ -9,3 +9,4 @@ backups/
 .claude/
 .DS_Store
 Thumbs.db
+.cache

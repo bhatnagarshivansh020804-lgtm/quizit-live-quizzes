@@ -8,3 +8,5 @@
 *.pptx binary
 *.xlsx binary
 *.woff2 binary
+# Windows launchers need Windows line endings
+*.cmd text eol=crlf

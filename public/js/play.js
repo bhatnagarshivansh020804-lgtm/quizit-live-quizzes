@@ -337,11 +337,21 @@ function startTick() {
 }
 
 // ---------- start ----------
+// A whole class opens the link at once, so a busy moment is retried instead of shown as an error.
+async function sessionInfo() {
+  for (let i = 0; ; i++) {
+    try { return await api(`/api/sessions/${code}`); } catch (err) {
+      if (i >= 4) throw err;
+      await new Promise((r) => setTimeout(r, 500 * (i + 1) + Math.random() * 1000));
+    }
+  }
+}
+
 async function start() {
   if (!code) return codeForm();
   let info;
   try {
-    info = await api(`/api/sessions/${code}`);
+    info = await sessionInfo();
   } catch {
     return codeForm('Could not reach the server. Check your connection.');
   }

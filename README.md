@@ -57,7 +57,11 @@ It's a normal Node.js app (`npm start`) that needs WebSockets. Set these environ
 
 **Important:** quizzes are saved in `data/db.json`. Your host must keep that folder between restarts (a "persistent disk/volume"), or quizzes will disappear. Set `DATA_DIR` to the disk's path.
 
-Recommended: a small Ubuntu VPS with `deploy/setup-ubuntu.sh` (Nginx + HTTPS + systemd + nightly backups). Platforms such as Render or Railway also work if you attach a persistent disk and point `DATA_DIR` at it; they don't take any share of ad revenue.
+Recommended: a small Ubuntu VPS with `deploy/setup-ubuntu.sh` (Nginx + HTTPS + systemd + nightly backups). Render also works, including its free plan: `render.yaml` holds the settings, and `DATABASE_URL` points to a Postgres database (for example Neon's free plan), because Render wipes local files. Neither takes any share of ad revenue.
+
+## Lecture mode
+
+`Start lecture.cmd` (Windows) runs the site from a laptop and gives students a temporary link. It needs [cloudflared](https://github.com/cloudflare/cloudflared) for a full class. Students' link reaches only the join and play pages.
 
 ## How big can it get?
 

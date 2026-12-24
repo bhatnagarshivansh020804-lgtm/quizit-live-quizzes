@@ -177,7 +177,7 @@ export async function api(path, { method = 'GET', body } = {}) {
 
 let configPromise;
 export function getConfig() {
-  configPromise ||= api('/api/config');
+  configPromise ||= window.QZ_CONFIG ? Promise.resolve(window.QZ_CONFIG) : api('/api/config');
   return configPromise;
 }
 

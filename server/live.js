@@ -40,7 +40,8 @@ function cleanName(raw) {
 const SCORED = new Set(['single', 'multi', 'truefalse', 'short']);
 const CHOICE = new Set(['single', 'multi', 'truefalse', 'poll']);
 
-function createLive(io, { store, auth, publicUrl }) {
+// isOutside(req): true for visitors on the lecture-mode join link, who may never host
+function createLive(io, { store, auth, getPublicUrl, isOutside = () => false }) {
   const sessions = new Map();
   const endedCodes = new Map(); // code -> endedAt, to tell late visitors the session is over
   const joinHits = new Map();   // ip -> { count, resetAt }
@@ -55,7 +56,7 @@ function createLive(io, { store, auth, publicUrl }) {
   }
 
   function joinUrl(code) {
-    return `${publicUrl.replace(/\/$/, '')}/join/${code}`;
+    return `${getPublicUrl().replace(/\/$/, '')}/join/${code}`;
   }
 
   // ---------- creating sessions ----------
@@ -527,7 +528,8 @@ function createLive(io, { store, auth, publicUrl }) {
       return true;
     }
     hit.count++;
-    return hit.count <= 40;
+    // a whole classroom or hall usually shares one public address, so this must stay well above class size
+    return hit.count <= 600;
   }
 
   // ---------- sockets ----------
@@ -542,7 +544,7 @@ function createLive(io, { store, auth, publicUrl }) {
     // ----- host -----
     socket.on('host:join', ({ code } = {}, ack) => {
       ack = cb(ack);
-      const user = auth.userFromCookieHeader(socket.handshake.headers.cookie);
+      const user = isOutside(socket.request) ? null : auth.userFromCookieHeader(socket.handshake.headers.cookie);
       const s = getSession(code);
       if (!user) return ack({ error: 'Please sign in again.' });
       if (!s) return ack({ error: endedCodes.has(String(code).toUpperCase()) ? 'This session has ended.' : 'Session not found.' });
@@ -691,7 +693,17 @@ function createLive(io, { store, auth, publicUrl }) {
       .map((s) => ({ code: s.code, title: s.title, phase: s.phase, players: s.players.size, createdAt: s.createdAt }));
   }
 
-  return { createSession, getSession, sessionStatus, resultsCsv, hostSessions, joinUrl };
+  // the join address changed: update the link and QR code on every open host screen
+  function refreshHosts() {
+    for (const s of sessions.values()) emitHost(s);
+  }
+
+  // the site is shutting down: keep the scores of quizzes that are still running
+  function archiveAll() {
+    for (const s of sessions.values()) archive(s);
+  }
+
+  return { archiveAll, createSession, getSession, sessionStatus, resultsCsv, hostSessions, joinUrl, refreshHosts };
 }
 
 module.exports = { createLive };
