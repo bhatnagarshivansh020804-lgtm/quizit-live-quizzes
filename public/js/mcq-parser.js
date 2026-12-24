@@ -183,7 +183,7 @@ function splitOptions(line, expected, family) {
 
 // ---------- question starts ----------
 function questionStart(line) {
-  let m = /^Q(?:ues(?:tion)?)?\s*\.?\s*(?:No\.?\s*)?(\d{1,3})\s*[.):\-–]?\s*(.*)$/i.exec(line);
+  let m = /^Q(?:ues(?:tion)?)?\s*\.?\s*(?:No\.?\s*)?(\d{1,3})(?:\s*(?:of|out of|\/)\s*\d{1,3}\b)?\s*[.):\-–]?\s*(.*)$/i.exec(line); // also "Question 1 of 5"
   if (m) return { num: Number(m[1]), text: m[2], style: 'q' };
   m = /^\((\d{1,3})\)\s*(.*)$/.exec(line);
   if (m) return { num: Number(m[1]), text: m[2], style: 'paren' };
@@ -233,10 +233,31 @@ function norm(s) {
   return String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
+// "A" alone on a line with its text on the next line (letter in a separate box) → "A. text"
+function joinLoneLetters(lines) {
+  const out = lines.slice();
+  const letterAt = (i) => (/^\(?[A-J]\)?$/.test(out[i]) ? out[i].replace(/[()]/g, '').charCodeAt(0) - 65 : -1);
+  const nextText = (i) => { let j = i + 1; while (j < out.length && !out[j]) j++; return j; };
+  for (let i = 0; i < out.length; i++) {
+    if (letterAt(i) !== 0) continue;
+    const found = [];
+    for (let j = i; j < out.length; j++) {
+      const l = letterAt(j);
+      if (l < 0) { if (questionStart(out[j])) break; continue; }
+      const t = nextText(j);
+      if (l !== found.length || t >= out.length || letterAt(t) >= 0 || questionStart(out[t])) break;
+      found.push([j, t]);
+    }
+    if (found.length < 2) continue;
+    for (const [j, t] of found) { out[t] = `${out[j].replace(/[()]/g, '')}. ${out[t]}`; out[j] = ''; }
+  }
+  return out;
+}
+
 // ---------- main ----------
 export function parseMcqText(raw) {
   const all = normalize(raw).split('\n').map((l) => l.replace(/\s+/g, ' ').trim());
-  const lines = all.filter((l) => !isNoise(l));
+  const lines = joinLoneLetters(all.filter((l) => !isNoise(l)));
   const { key, body } = extractAnswerKey(lines);
 
   const questions = [];
@@ -369,7 +390,7 @@ export function parseMcqText(raw) {
   }
   push();
 
-  return finalize(questions, key, lastNum);
+  return { ...finalize(questions, key), key };
 }
 
 function finalize(raw, key) {
@@ -543,16 +564,65 @@ export function tableToQuestions(rows) {
   return finalize(raw, new Map());
 }
 
-// Combine ordered parts from a document: free text and tables.
+// A question already recognised by its place on a slide (see slide-layout.js).
+function slideToRaw(part) {
+  const start = questionStart(part.text.split('\n')[0]);
+  const text = start ? [start.text, ...part.text.split('\n').slice(1)].join('\n').trim() : part.text;
+  const cleaned = part.options.map(cleanOptionText);
+  const raw = {
+    num: part.num ?? (start ? start.num : null),
+    text: text || part.text,
+    options: cleaned.map((c) => c.text),
+    optFlags: cleaned.map((c) => c.correct),
+    answer: null,
+    explanation: '',
+  };
+  readAnswerLines(raw, part.after || []);
+  return raw;
+}
+
+function readAnswerLines(raw, lines) {
+  for (const line of lines) {
+    const ex = EXPLAIN_RE.exec(line);
+    if (ex) raw.explanation = ex[1];
+    else raw.answer ||= parseAnswer(line);
+  }
+}
+
+// Combine ordered parts from a document: free text, tables, and questions read from slides.
 export function partsToQuestions(parts) {
   const questions = [];
+  const slides = [];      // questions from slides, kept raw until the answer key is known
+  const key = new Map();
   let buffer = [];
+  let count = 0;
   const flush = () => {
     const text = buffer.join('\n');
     buffer = [];
-    if (text.trim()) questions.push(...parseMcqText(text).questions);
+    if (!text.trim()) return;
+    const res = parseMcqText(text);
+    for (const [k, v] of res.key) key.set(k, v);
+    questions.push(...res.questions);
   };
   for (const part of parts) {
+    if (part.kind === 'question') {
+      flush();
+      const raw = slideToRaw(part);
+      const prev = slides[slides.length - 1];
+      // the same slide again, usually to reveal the answer
+      if (prev && prev.at === questions.length - 1 && norm(prev.raw.text) === norm(raw.text)
+        && raw.options.map(norm).join('|') === prev.raw.options.map(norm).join('|')) {
+        prev.raw.answer ||= raw.answer;
+        prev.raw.optFlags = prev.raw.optFlags.map((f, i) => f || raw.optFlags[i]);
+        prev.raw.explanation ||= raw.explanation;
+        continue;
+      }
+      count++;
+      raw.num ??= count;
+      slides.push({ raw, at: questions.length });
+      questions.push(null);
+      continue;
+    }
     if (part.kind === 'table') {
       const res = tableToQuestions(part.rows);
       if (res && res.questions.length) {
@@ -561,17 +631,25 @@ export function partsToQuestions(parts) {
         continue;
       }
       buffer.push(part.rows.map((r) => r.map(cell).filter(Boolean).join('   ')).join('\n'));
-    } else {
-      buffer.push(part.text);
+      continue;
     }
+    // "Answer: B" on the slide right after its question
+    const prev = slides[slides.length - 1];
+    if (prev && !prev.raw.answer && prev.at === questions.length - 1 && !buffer.join('').trim()) {
+      const lines = part.text.split('\n').map((l) => l.trim()).filter(Boolean);
+      if (lines.length && lines.length <= 4 && parseAnswer(lines[0])) { readAnswerLines(prev.raw, lines); continue; }
+    }
+    buffer.push(part.text);
   }
   flush();
+  for (const { raw, at } of slides) questions[at] = finalize([raw], key).questions[0];
+  const list = questions.filter(Boolean);
   return {
-    questions,
+    questions: list,
     stats: {
-      total: questions.length,
-      withAnswer: questions.filter((q) => q.correct.length || q.accepted.length).length,
-      needsReview: questions.filter((q) => q.warnings.length).length,
+      total: list.length,
+      withAnswer: list.filter((q) => q.correct.length || q.accepted.length).length,
+      needsReview: list.filter((q) => q.warnings.length).length,
     },
   };
 }

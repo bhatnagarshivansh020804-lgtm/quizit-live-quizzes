@@ -1,5 +1,6 @@
 // Run: npm run test:parser
 import { parseMcqText, tableToQuestions, partsToQuestions } from '../public/js/mcq-parser.js';
+import { slideQuestion } from '../public/js/slide-layout.js';
 import assert from 'node:assert/strict';
 
 let failed = 0;
@@ -291,6 +292,58 @@ try {
   assert.deepEqual(mixed.questions.map((q) => q.correct[0]), [0, 1, 1]);
   console.log('✓ document with text + table + text keeps order');
 } catch (err) { failed++; console.log('✗ mixed parts', err.message); }
+
+test('letters on their own line, "Question 1 of 5" headings', `
+Question 1 of 2
+What happens when you raise the ISO?
+A
+The photo gets darker
+B
+The photo gets brighter
+
+Question 2 of 2
+Why do stars turn into streaks?
+A
+The sensor moves
+B
+The Earth rotates
+`, (qs) => {
+  assert.deepEqual(qs.map((q) => [q.number, q.text]), [[1, 'What happens when you raise the ISO?'], [2, 'Why do stars turn into streaks?']]);
+  assert.deepEqual(qs[1].options, ['The sensor moves', 'The Earth rotates']);
+});
+
+function check(name, fn) {
+  try { fn(); console.log('✓', name); } catch (err) { failed++; console.log('✗', name, '\n  ', err.message); }
+}
+const box = (x, y, w, h, text) => ({ x, y, w, h, text });
+const at = [[0.8, 2.85], [5.4, 2.85], [0.8, 4.25], [5.4, 4.25]];
+const cards = (options, order = [0, 1, 2, 3]) => order.flatMap((i) => [
+  box(at[i][0] + 0.8, at[i][1] - 0.2, 3, 1, options[i]), box(at[i][0], at[i][1], 0.6, 0.6, 'ABCD'[i]),
+]);
+const planets = ['Venus', 'Mars', 'Jupiter', 'Saturn'];
+
+check('slide with letters in separate boxes, drawn in any order', () => {
+  const slide = slideQuestion([...cards(planets, [2, 0, 3, 1]), box(0.6, 1, 8.8, 1.2, 'Which planet is red?'),
+    box(0.6, 0.35, 8.8, 0.4, 'Question 3 of 5'), box(0.6, 5.3, 8, 0.3, 'Science club')]);
+  const [q] = partsToQuestions([slide]).questions;
+  assert.deepEqual([q.number, q.text, q.options], [3, 'Which planet is red?', planets]);
+});
+
+check('answer slide, answer key and repeated slide are matched to slide questions', () => {
+  const ask = (text) => slideQuestion([box(0.6, 1, 8.8, 1.2, text), ...cards(planets)]);
+  const res = partsToQuestions([
+    ask('First?'), { kind: 'text', text: 'Answer: B' },
+    ask('Second?'), ask('Second?'),
+    ask('Third?'), { kind: 'text', text: 'Thank you!' },
+    { kind: 'text', text: 'Answer key\n2. C\n3. D' },
+  ]);
+  assert.deepEqual(res.questions.map((q) => [q.text, q.correct, q.options[3]]), [['First?', [1], 'Saturn'], ['Second?', [2], 'Saturn'], ['Third?', [3], 'Saturn']]);
+});
+
+check('ordinary lecture slides are not questions', () => {
+  assert.equal(slideQuestion([box(0, 0, 9, 1, 'Photosynthesis'), box(0, 2, 9, 3, 'Plants make food\nOxygen is released')]), null);
+  assert.equal(slideQuestion([box(0, 0, 9, 1, 'What is stacking?'), box(0, 2, 9, 3, 'It combines many photos.')]), null);
+});
 
 console.log(failed ?`\n${failed} test(s) failed` : '\nAll parser tests passed');
 process.exit(failed ? 1 : 0);

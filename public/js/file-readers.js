@@ -6,7 +6,10 @@
 //   Excel .xlsx / .ods, .csv / .tsv → tables (Question | A | B | C | D | Answer)
 //   .html, .rtf, .md, .txt, .json and other text files
 //
-// Every reader returns ordered "parts": { kind: 'text', text } or { kind: 'table', rows }.
+// Every reader returns ordered "parts": { kind: 'text', text }, { kind: 'table', rows }
+// or { kind: 'question', … } for a quiz slide recognised by its layout (slide-layout.js).
+
+import { slidePageQuestion, slideQuestion } from './slide-layout.js';
 
 const ORIGIN = location.origin;
 const MAX_OCR_PAGES = 60;
@@ -113,6 +116,10 @@ function pageToText(items, pageWidth) {
     .filter((i) => typeof i.str === 'string' && i.str.length)
     .map((i) => ({ s: i.str, x: i.transform[4], y: i.transform[5], w: i.width || 0, h: Math.abs(i.transform[3]) || i.height || 10 }));
   if (!words.length) return '';
+  // Exam papers that print options as "A   Paris", with no dot after the letter
+  const lone = (w) => /^[A-J]$/.test(w.s.trim()) && words.some((o) => o !== w && o.s.trim() && Math.abs(o.y - w.y) < w.h * 0.5 && o.x - (w.x + w.w) > w.h * 0.5 && o.x > w.x);
+  const letters = words.filter(lone);
+  if (['A', 'B', 'C'].every((l) => letters.some((w) => w.s.trim() === l))) for (const w of letters) w.s = w.s.trim() + '.';
   const mid = pageWidth / 2;
   let left = 0; let right = 0; let cross = 0;
   for (const w of words) {
@@ -153,6 +160,17 @@ function linesFrom(words) {
   return out.join('\n');
 }
 
+// A landscape page is usually a slide: read it by layout when its options are in separate boxes.
+function pdfSlide(items, vp) {
+  if (vp.width <= vp.height) return null;
+  const words = items.filter((i) => typeof i.str === 'string' && i.str.trim()).map((i) => {
+    const h = Math.abs(i.transform[3]) || i.height || 10;
+    return { text: i.str, x: i.transform[4], y: vp.height - i.transform[5] - h, w: i.width || 0, h };
+  });
+  const toLines = (ws) => linesFrom(ws.map((w) => ({ s: w.text, x: w.x, y: -w.y - w.h, w: w.w, h: w.h }))).split('\n');
+  return slidePageQuestion(words, toLines);
+}
+
 async function readPdf(file, ctx) {
   const pdfjs = await loadPdfJs();
   let doc;
@@ -162,13 +180,23 @@ async function readPdf(file, ctx) {
     if (err?.name === 'PasswordException') throw new Error('This PDF is password-protected. Remove the password and try again.');
     throw new Error('Could not open this PDF: ' + (err.message || err));
   }
-  const texts = [];
+  const parts = [];
+  let texts = [];
+  const flush = () => { if (texts.length) parts.push({ kind: 'text', text: texts.join('\n\n') }); texts = []; };
   let ocrPages = 0;
   for (let p = 1; p <= doc.numPages; p++) {
     ctx.status(`Reading page ${p} of ${doc.numPages}…`);
     const page = await doc.getPage(p);
     const vp = page.getViewport({ scale: 1 });
     const content = await page.getTextContent();
+    const slide = pdfSlide(content.items, vp);
+    if (slide) {
+      flush();
+      parts.push(slide);
+      ctx.progress(p / doc.numPages);
+      page.cleanup();
+      continue;
+    }
     let text = pageToText(content.items, vp.width);
     // Scanned page (no real text layer) → render it and use OCR
     if (text.replace(/\s/g, '').length < 40 && ocrPages < MAX_OCR_PAGES) {
@@ -188,7 +216,8 @@ async function readPdf(file, ctx) {
     page.cleanup();
   }
   doc.destroy();
-  return [{ kind: 'text', text: texts.join('\n\n') }];
+  flush();
+  return parts;
 }
 
 // ---------- images ----------
@@ -359,6 +388,78 @@ const AUTONUM = {
   romanLcParenR: (n) => `${roman(n)})`, romanUcParenR: (n) => `${roman(n).toUpperCase()})`,
 };
 
+function pptxLines(body) {
+  const lines = [];
+  const counters = [];
+  for (const p of body.getElementsByTagName('a:p')) {
+    let text = '';
+    for (const c of p.getElementsByTagName('*')) {
+      if (c.tagName === 'a:t') text += c.textContent;
+      else if (c.tagName === 'a:br') text += '\n';
+    }
+    const pPr = firstChild(p, 'a:pPr');
+    const lvl = Number(attr(pPr, 'lvl') ?? 0);
+    const auto = pPr && firstChild(pPr, 'a:buAutoNum');
+    if (auto && text.trim()) {
+      counters.length = lvl + 1;
+      counters[lvl] = counters[lvl] === undefined ? Number(attr(auto, 'startAt') ?? 1) : counters[lvl] + 1;
+      const fmt = AUTONUM[attr(auto, 'type')] || AUTONUM.arabicPeriod;
+      text = fmt(counters[lvl]) + ' ' + text;
+    }
+    lines.push(text.trim());
+  }
+  return lines;
+}
+
+const placeholderOf = (sp) => sp.getElementsByTagName('p:ph')[0] || null;
+const isTitle = (type) => type === 'title' || type === 'ctrTitle';
+
+function pptxFrame(el) {
+  const off = el?.getElementsByTagName('a:off')[0];
+  const ext = el?.getElementsByTagName('a:ext');
+  const size = ext && [...ext].find((e) => e.hasAttribute('cx'));
+  if (!off || !size) return null;
+  return { x: Number(attr(off, 'x')), y: Number(attr(off, 'y')), w: Number(attr(size, 'cx')), h: Number(attr(size, 'cy')) };
+}
+
+// Text boxes of a slide with their real position (groups can move and scale what is inside them).
+function pptxBlocks(doc, inherited) {
+  const blocks = [];
+  const walk = (el, map) => {
+    for (const c of kids(el)) {
+      if (c.tagName === 'p:grpSp') {
+        const xfrm = firstChild(firstChild(c, 'p:grpSpPr') || c, 'a:xfrm');
+        const f = pptxFrame(xfrm);
+        const chOff = xfrm && firstChild(xfrm, 'a:chOff');
+        const chExt = xfrm && firstChild(xfrm, 'a:chExt');
+        if (!f || !chOff || !chExt) return false;
+        const sx = f.w / (Number(attr(chExt, 'cx')) || f.w || 1);
+        const sy = f.h / (Number(attr(chExt, 'cy')) || f.h || 1);
+        const ox = Number(attr(chOff, 'x'));
+        const oy = Number(attr(chOff, 'y'));
+        const inside = walk(c, (b) => map({ x: f.x + (b.x - ox) * sx, y: f.y + (b.y - oy) * sy, w: b.w * sx, h: b.h * sy }));
+        if (!inside) return false;
+      } else if (c.tagName === 'mc:AlternateContent') {
+        const choice = firstChild(c, 'mc:Choice');
+        if (choice && !walk(choice, map)) return false;
+      } else if (c.tagName === 'p:sp') {
+        const body = firstChild(c, 'p:txBody');
+        const ph = placeholderOf(c);
+        if (!body || /^(sldNum|dt|ftr|hdr)$/.test(attr(ph, 'type') || '')) continue;
+        const text = pptxLines(body).join('\n').trim();
+        if (!text) continue;
+        const own = pptxFrame(firstChild(firstChild(c, 'p:spPr') || c, 'a:xfrm'));
+        const frame = own || (ph && inherited(ph));
+        if (!frame) return false;
+        blocks.push({ ...map(frame), text });
+      }
+    }
+    return true;
+  };
+  const tree = doc.getElementsByTagName('p:spTree')[0];
+  return tree && walk(tree, (b) => b) ? blocks : [];
+}
+
 async function readPptx(file, ctx) {
   const zip = await loadZip(file);
   const slides = Object.keys(zip.files)
@@ -366,9 +467,71 @@ async function readPptx(file, ctx) {
     .filter(Boolean)
     .sort((a, b) => Number(a[1]) - Number(b[1]));
   if (!slides.length) throw new Error('No slides found in this presentation.');
+
+  const docs = new Map();
+  const load = async (name) => {
+    if (!docs.has(name)) docs.set(name, xml(await zip.file(name).async('string')));
+    return docs.get(name);
+  };
+  // file that a slide or layout points to: its layout, master or speaker notes
+  const related = async (name, type) => {
+    const rels = zip.file(name.replace(/([^/]+)$/, '_rels/$1.rels'));
+    if (!rels) return null;
+    const rel = [...xml(await rels.async('string')).getElementsByTagName('Relationship')].find((r) => (attr(r, 'Type') || '').endsWith('/' + type));
+    const target = rel && new URL(attr(rel, 'Target'), 'http://x/' + name).pathname.slice(1);
+    return target && zip.file(target) ? target : null;
+  };
+
+  // Order as presented, which can differ from the numbers in the file names
+  let order = slides.map(([name]) => name);
+  try {
+    const rels = xml(await zip.file('ppt/_rels/presentation.xml.rels').async('string'));
+    const targets = new Map([...rels.getElementsByTagName('Relationship')].map((r) => [attr(r, 'Id'), new URL(attr(r, 'Target'), 'http://x/ppt/').pathname.slice(1)]));
+    const ids = [...xml(await zip.file('ppt/presentation.xml').async('string')).getElementsByTagName('p:sldId')].map((s) => targets.get(attr(s, 'r:id')));
+    if (ids.length && ids.every((n) => n && zip.file(n))) order = ids;
+  } catch { /* keep the file order */ }
+
   const parts = [];
-  for (const [name] of slides) {
-    const doc = xml(await zip.file(name).async('string'));
+  for (const name of order) {
+    const doc = await load(name);
+
+    const layoutName = await related(name, 'slideLayout');
+    const masterName = layoutName && await related(layoutName, 'slideMaster');
+    const parents = [];
+    for (const n of [layoutName, masterName]) if (n) parents.push(await load(n));
+    const inherited = (ph) => {
+      const type = attr(ph, 'type') || 'body';
+      const idx = attr(ph, 'idx');
+      for (const parent of parents) {
+        const all = [...parent.getElementsByTagName('p:sp')].filter(placeholderOf);
+        const typeOf = (sp) => attr(placeholderOf(sp), 'type') || 'body';
+        const match = (idx !== null && all.find((sp) => attr(placeholderOf(sp), 'idx') === idx))
+          || all.find((sp) => typeOf(sp) === type || (isTitle(typeOf(sp)) && isTitle(type)));
+        const frame = match && pptxFrame(firstChild(firstChild(match, 'p:spPr') || match, 'a:xfrm'));
+        if (frame) return frame;
+      }
+      return null;
+    };
+
+    // Speaker notes are where many teachers keep the answer
+    const notesName = await related(name, 'notesSlide');
+    const notes = [];
+    if (notesName) {
+      for (const sp of (await load(notesName)).getElementsByTagName('p:sp')) {
+        const body = firstChild(sp, 'p:txBody');
+        if (body && attr(placeholderOf(sp), 'type') === 'body') notes.push(...pptxLines(body));
+      }
+    }
+    const noteAnswers = notes.filter((l) => /^\s*(correct|right\s+answer|ans(wer)?\b|key\b|explanation|solution|reason)/i.test(l));
+
+    const hasTable = doc.getElementsByTagName('a:tbl').length > 0;
+    const question = hasTable ? null : slideQuestion(pptxBlocks(doc, inherited));
+    if (question) {
+      question.after.push(...noteAnswers);
+      parts.push(question);
+      continue;
+    }
+
     const lines = [];
     for (const body of [...doc.getElementsByTagName('p:txBody'), ...doc.getElementsByTagName('a:tbl')]) {
       if (body.tagName === 'a:tbl') {
@@ -377,26 +540,9 @@ async function readPptx(file, ctx) {
         parts.push({ kind: 'table', rows });
         continue;
       }
-      const counters = [];
-      for (const p of body.getElementsByTagName('a:p')) {
-        let text = '';
-        for (const c of p.getElementsByTagName('*')) {
-          if (c.tagName === 'a:t') text += c.textContent;
-          else if (c.tagName === 'a:br') text += '\n';
-        }
-        const pPr = firstChild(p, 'a:pPr');
-        const lvl = Number(attr(pPr, 'lvl') ?? 0);
-        const auto = pPr && firstChild(pPr, 'a:buAutoNum');
-        if (auto && text.trim()) {
-          counters.length = lvl + 1;
-          counters[lvl] = counters[lvl] === undefined ? Number(attr(auto, 'startAt') ?? 1) : counters[lvl] + 1;
-          const fmt = AUTONUM[attr(auto, 'type')] || AUTONUM.arabicPeriod;
-          text = fmt(counters[lvl]) + ' ' + text;
-        }
-        lines.push(text.trim());
-      }
-      lines.push('');
+      lines.push(...pptxLines(body), '');
     }
+    lines.push(...noteAnswers);
     parts.push({ kind: 'text', text: lines.join('\n') + '\n' });
   }
   ctx.images = Object.keys(zip.files).filter((n) => /^ppt\/media\/.+\.(png|jpe?g|gif|bmp|webp)$/i.test(n)).map((n) => () => zip.file(n).async('blob'));
@@ -466,6 +612,24 @@ async function readOdf(file) {
     }
     return s;
   };
+  const length = (v) => { // "2.5cm", "1in", "12pt" → millimetres
+    const m = /^(-?[\d.]+)(cm|mm|in|pt|px)?$/.exec(v || '');
+    return m ? Number(m[1]) * ({ cm: 10, mm: 1, in: 25.4, pt: 0.3528, px: 0.2646 }[m[2]] || 1) : NaN;
+  };
+  const odpBlocks = (page) => {
+    const blocks = [];
+    for (const tag of ['draw:frame', 'draw:custom-shape', 'draw:rect', 'draw:ellipse', 'draw:circle']) {
+      for (const s of page.getElementsByTagName(tag)) {
+        if (s.closest('presentation\\:notes') || /^(page-number|footer|date-time)$/.test(attr(s, 'presentation:class') || '')) continue;
+        const text = [...s.getElementsByTagName('text:p')].map((p) => inline(p).trim()).join('\n').trim();
+        const [x, y, w, h] = ['svg:x', 'svg:y', 'svg:width', 'svg:height'].map((n) => length(attr(s, n)));
+        if (!text) continue;
+        if (![x, y, w, h].every(Number.isFinite)) return [];
+        blocks.push({ x, y, w, h, text });
+      }
+    }
+    return blocks;
+  };
   const walk = (el) => {
     for (const c of kids(el)) {
       if (c.tagName === 'text:p' || c.tagName === 'text:h') lines.push(inline(c).trim());
@@ -481,7 +645,11 @@ async function readOdf(file) {
           return cells;
         });
         parts.push({ kind: 'table', rows });
+      } else if (c.tagName === 'presentation:notes') {
+        continue;
       } else if (c.tagName === 'draw:page') {
+        const question = slideQuestion(odpBlocks(c));
+        if (question) { flush(); parts.push(question); continue; }
         walk(c);
         lines.push('');
       } else walk(c);

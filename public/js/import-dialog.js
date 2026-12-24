@@ -7,7 +7,11 @@ const MAX_FILE_MB = 40;
 const MAX_FILES = 20;
 
 function partsToPlainText(parts) {
-  return parts.map((p) => (p.kind === 'table' ? p.rows.map((r) => r.filter(Boolean).join('   ')).join('\n') : p.text)).join('\n\n');
+  return parts.map((p) => {
+    if (p.kind === 'table') return p.rows.map((r) => r.filter(Boolean).join('   ')).join('\n');
+    if (p.kind === 'question') return [p.text, ...p.options.map((o, i) => `${String.fromCharCode(65 + i)}. ${o}`), ...p.after].join('\n');
+    return p.text;
+  }).join('\n\n');
 }
 
 /**
