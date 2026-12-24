@@ -5,7 +5,14 @@ const express = require('express');
 const compression = require('compression');
 const { Server } = require('socket.io');
 
-try { process.loadEnvFile(path.join(__dirname, '..', '.env')); } catch { /* no .env file: use real env vars */ }
+const dbFromHost = !!process.env.DATABASE_URL;
+// .env.local is written by the Neon tool; neither file overrides real environment variables
+for (const f of ['.env.local', '.env']) {
+  try { process.loadEnvFile(path.join(__dirname, '..', f)); } catch { /* no such file */ }
+}
+// These files on a developer's computer may hold the live site's database address. Test runs and
+// lecture mode must not write there by accident, so it takes USE_DATABASE=1 to use it locally.
+if (!dbFromHost && process.env.NODE_ENV !== 'production' && process.env.USE_DATABASE !== '1') delete process.env.DATABASE_URL;
 
 const store = require('./store');
 const { createAuth } = require('./auth');
