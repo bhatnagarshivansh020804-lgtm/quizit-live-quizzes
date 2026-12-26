@@ -93,7 +93,8 @@ function createLive(io, { store, auth, getPublicUrl, isOutside = () => false }) 
       settings: { ...quiz.settings },
       questions,
       phase: 'lobby',
-      index: -1,
+      index: -1,   // question on screen; goes back when the host shows an earlier one again
+      reached: -1, // furthest question opened so far
       questionStart: 0,
       questionEnd: 0,
       timer: null,
@@ -160,8 +161,13 @@ function createLive(io, { store, auth, getPublicUrl, isOutside = () => false }) 
     return (ranks || rankMap(s)).get(player.id) || s.players.size;
   }
 
+  // gain: points from the latest question; was: place in the list before it (0 = first)
   function leaderboard(s, n = 10) {
-    return rankedPlayers(s).slice(0, n).map((p) => ({ id: p.id, name: p.name, score: p.score, streak: p.streak }));
+    const gain = (p) => p.answers[s.reached]?.points || 0;
+    const before = new Map([...s.players.values()]
+      .sort((a, b) => (b.score - gain(b)) - (a.score - gain(a)) || a.joinedAt - b.joinedAt)
+      .map((p, i) => [p.id, i]));
+    return rankedPlayers(s).slice(0, n).map((p) => ({ id: p.id, name: p.name, score: p.score, streak: p.streak, gain: gain(p), was: before.get(p.id) }));
   }
 
   function currentQuestion(s) {
@@ -206,9 +212,9 @@ function createLive(io, { store, auth, getPublicUrl, isOutside = () => false }) 
     return out;
   }
 
-  function publicQuestion(s, q) {
+  function publicQuestion(s, q, idx = s.index) {
     return {
-      index: s.index,
+      index: idx,
       total: s.questions.length,
       type: q.type,
       text: q.text,
@@ -224,6 +230,40 @@ function createLive(io, { store, auth, getPublicUrl, isOutside = () => false }) 
     return { correct: q.correct, accepted: q.accepted, explanation: q.explanation };
   }
 
+  // How many questions a participant may see results for. The open question is never one of them.
+  const revealedCount = (s) => (s.phase === 'question' ? s.reached : s.reached + 1);
+
+  // One letter per finished question: c correct, w wrong, m missed, n answered but not scored, - nothing to show
+  function marks(s, p) {
+    let out = '';
+    for (let i = 0; i < revealedCount(s); i++) {
+      const a = p.answers[i];
+      if (!isScorable(s.questions[i])) out += a ? 'n' : '-';
+      else if (!a) out += i < p.joinedFrom ? '-' : 'm';
+      else out += a.correct ? 'c' : 'w';
+    }
+    return out;
+  }
+
+  // "correct" is this participant's own right/wrong; the right options go in "key"
+  function resultFor(s, p, idx) {
+    const q = s.questions[idx];
+    const mine = p.answers[idx];
+    const result = {
+      scorable: isScorable(q),
+      answered: !!mine,
+      late: !mine && idx < p.joinedFrom,
+      correct: !!mine && mine.correct,
+      points: mine ? mine.points : 0,
+    };
+    if (s.settings.showAnswersToPlayers) {
+      result.key = q.correct;
+      result.accepted = q.accepted;
+      result.explanation = q.explanation;
+    }
+    return result;
+  }
+
   // ---------- state snapshots ----------
   function hostState(s) {
     const q = currentQuestion(s);
@@ -235,6 +275,7 @@ function createLive(io, { store, auth, getPublicUrl, isOutside = () => false }) 
       theme: s.theme,
       phase: s.phase,
       index: s.index,
+      reached: s.reached,
       total: s.questions.length,
       locked: s.locked,
       settings: s.settings,
@@ -261,6 +302,8 @@ function createLive(io, { store, auth, getPublicUrl, isOutside = () => false }) 
 
   function playerState(s, p, ranks, sum, lb) {
     const q = currentQuestion(s);
+    // Points and streak from the open question stay hidden until the reveal: they would give the answer away.
+    const open = s.phase === 'question' ? p.answers[s.index] : null;
     const state = {
       code: s.code,
       title: s.title,
@@ -269,28 +312,44 @@ function createLive(io, { store, auth, getPublicUrl, isOutside = () => false }) 
       serverNow: Date.now(),
       questionEnd: s.questionEnd,
       playerCount: s.players.size,
-      me: { id: p.id, name: p.name, score: p.score, streak: p.streak, rank: rankOf(s, p, ranks) },
+      total: s.questions.length,
+      reached: s.reached,
+      me: {
+        id: p.id,
+        name: p.name,
+        score: p.score - (open ? open.points : 0),
+        streak: open ? open.streakBefore : p.streak,
+        rank: s.phase === 'question' ? 0 : rankOf(s, p, ranks),
+        marks: marks(s, p),
+      },
     };
     if (q && (s.phase === 'question' || s.phase === 'reveal')) {
       state.question = publicQuestion(s, q);
       const mine = p.answers[s.index];
       state.myAnswer = mine ? { value: mine.value } : null;
       if (s.phase === 'reveal') {
-        const scorable = isScorable(q);
-        state.result = {
-          scorable,
-          answered: !!mine,
-          correct: mine ? mine.correct : false,
-          points: mine ? mine.points : 0,
-        };
-        if (s.settings.showAnswersToPlayers) Object.assign(state.result, answerKey(q));
+        state.result = resultFor(s, p, s.index);
         // polls / word clouds always show the crowd's answers; quizzes only if the host allows it
-        if (s.settings.showAnswersToPlayers || !scorable) state.summary = sum || summary(s, s.index);
+        if (s.settings.showAnswersToPlayers || !state.result.scorable) state.summary = sum || summary(s, s.index);
       }
     }
     // participants can check the top 10 after every question
     if (s.phase === 'leaderboard' || s.phase === 'ended' || s.phase === 'reveal') state.leaderboard = lb || leaderboard(s, 10);
     return state;
+  }
+
+  // A participant looks back at an earlier question on their own screen
+  function reviewFor(s, p, idx) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= revealedCount(s)) return { error: 'That question is not finished yet.' };
+    const mine = p.answers[idx];
+    const result = resultFor(s, p, idx);
+    return {
+      ok: true,
+      question: publicQuestion(s, s.questions[idx], idx),
+      myAnswer: mine ? { value: mine.value } : null,
+      result,
+      summary: s.settings.showAnswersToPlayers || !result.scorable ? summary(s, idx) : undefined,
+    };
   }
 
   // ---------- broadcasting ----------
@@ -334,6 +393,7 @@ function createLive(io, { store, auth, getPublicUrl, isOutside = () => false }) 
     clearTimer(s);
     const q = s.questions[idx];
     s.index = idx;
+    s.reached = Math.max(s.reached, idx);
     s.phase = 'question';
     s.questionStart = Date.now();
     s.questionEnd = q.timeLimit > 0 ? s.questionStart + q.timeLimit * 1000 : 0;
@@ -351,6 +411,15 @@ function createLive(io, { store, auth, getPublicUrl, isOutside = () => false }) 
     for (const p of s.players.values()) {
       if (!p.answers[s.index] && isScorable(q)) p.streak = 0;
     }
+    emitAll(s);
+  }
+
+  // Show a finished question again with its results. Nobody can answer it a second time.
+  function goTo(s, idx) {
+    if (s.phase !== 'reveal' && s.phase !== 'leaderboard') throw new Error('Reveal the answer first, then you can go back.');
+    if (!Number.isInteger(idx) || idx < 0 || idx > s.reached) throw new Error('There is no earlier question.');
+    s.index = idx;
+    s.phase = 'reveal';
     emitAll(s);
   }
 
@@ -372,10 +441,10 @@ function createLive(io, { store, auth, getPublicUrl, isOutside = () => false }) 
 
   // Keep the final leaderboard permanently (sessions themselves are deleted after a few hours).
   function archive(s) {
-    if (s.archived || s.index < 0 || !s.players.size) return;
+    if (s.archived || s.reached < 0 || !s.players.size) return;
     s.archived = true;
     const ranks = rankMap(s);
-    const played = Math.min(s.index + 1, s.questions.length);
+    const played = Math.min(s.reached + 1, s.questions.length);
     try {
       store.saveResult({
         hostId: s.hostId,
@@ -407,6 +476,8 @@ function createLive(io, { store, auth, getPublicUrl, isOutside = () => false }) 
 
   function next(s) {
     const last = s.index >= s.questions.length - 1;
+    // looking back at an earlier question: go forward through the finished ones first
+    if (s.index < s.reached && (s.phase === 'reveal' || s.phase === 'leaderboard')) return goTo(s, s.index + 1);
     switch (s.phase) {
       case 'lobby':
         return startQuestion(s, 0);
@@ -485,9 +556,10 @@ function createLive(io, { store, auth, getPublicUrl, isOutside = () => false }) 
         points = q.points;
       }
     }
+    const streakBefore = p.streak;
     if (scorable) p.streak = g.correct ? p.streak + 1 : 0;
     p.score += points;
-    p.answers[idx] = { value: g.value, correct: scorable && g.correct, points, at: now - s.questionStart };
+    p.answers[idx] = { value: g.value, correct: scorable && g.correct, points, streakBefore, at: now - s.questionStart };
     s.hostDirty = true;
     s.lastActivity = now;
     emitPlayer(s, p);
@@ -567,7 +639,14 @@ function createLive(io, { store, auth, getPublicUrl, isOutside = () => false }) 
       }
     };
 
-    socket.on('host:next', hostOnly((s) => next(s)));
+    // "from" is what the host was looking at. If the timer ran out at that very moment the screen has
+    // already moved on, and acting on the click again would skip the results.
+    socket.on('host:next', hostOnly((s, { from }) => {
+      if (from && (from.phase !== s.phase || from.index !== s.index)) return;
+      next(s);
+    }));
+    socket.on('host:previous', hostOnly((s) => goTo(s, s.phase === 'leaderboard' ? s.index : s.index - 1)));
+    socket.on('host:goto', hostOnly((s, { index }) => goTo(s, Number(index))));
     socket.on('host:reveal', hostOnly((s) => reveal(s)));
     socket.on('host:leaderboard', hostOnly((s) => { if (s.phase === 'reveal') showLeaderboard(s); }));
     socket.on('host:end', hostOnly((s) => { if (s.phase !== 'ended') endSession(s); }));
@@ -582,6 +661,7 @@ function createLive(io, { store, auth, getPublicUrl, isOutside = () => false }) 
         io.sockets.sockets.get(p.socketId)?.disconnect(true);
       }
       emitAll(s);
+      maybeAutoReveal(s);
     }));
     socket.on('host:close', hostOnly((s) => {
       if (s.phase !== 'ended') endSession(s);
@@ -629,6 +709,7 @@ function createLive(io, { store, auth, getPublicUrl, isOutside = () => false }) 
         score: 0,
         streak: 0,
         answers: [],
+        joinedFrom: s.phase === 'lobby' ? 0 : s.phase === 'question' ? s.index : s.reached + 1,
         connected: true,
         socketId: socket.id,
         joinedAt: Date.now(),
@@ -647,6 +728,12 @@ function createLive(io, { store, auth, getPublicUrl, isOutside = () => false }) 
       ack = cb(ack);
       if (role !== 'player' || !session || !player || !session.players.has(player.id)) return ack({ error: 'You are not in a session.' });
       ack(submitAnswer(session, player, Number(index), value));
+    });
+
+    socket.on('player:review', ({ index } = {}, ack) => {
+      ack = cb(ack);
+      if (role !== 'player' || !session || !player || !session.players.has(player.id)) return ack({ error: 'You are not in a session.' });
+      ack(reviewFor(session, player, Number(index)));
     });
 
     socket.on('player:leave', () => {

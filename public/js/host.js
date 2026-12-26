@@ -1,7 +1,11 @@
 import {
   getMe, renderHeader, mountAds, toast, el, $, confirmDialog, copyText, qrCanvas,
-  makeClock, timerRing, setTheme, LETTERS, icon, logoMark, wordmark, swap, getConfig,
+  makeClock, setTheme, icon, logoMark, wordmark, getConfig,
 } from './common.js';
+import {
+  slide, questionTimer, questionCard, optionList, wordCloud, typedAnswers, acceptedAnswer, explanation,
+  steps, board, podium, withRanks, nameChips, plural,
+} from './quiz-ui.js';
 
 // Two pages use this script:
 //   /host/:code     the host's control screen (can also switch to presenting on this screen)
@@ -14,100 +18,122 @@ const clock = makeClock();
 const socket = window.io({ transports: ['websocket', 'polling'] });
 
 let state = null;
-let ring = null;
-let tick = null;
-let renderedKey = '';
+let current = null;     // the screen being shown on the host page, updated in place
+let currentKey = '';
+let currentIndex = -1;
 let presenting = projectorWindow; // presentation view on this screen
-let presentKey = '';
+let shown = null;       // the same for the projector view
+let shownKey = '';
+let shownIndex = -1;
 let appName = 'Quiz!t';
 
 function emit(event, data = {}) {
   return new Promise((resolve) => {
-    socket.emit(event, data, (res) => {
-      if (res?.error) toast(res.error, 'bad');
-      resolve(res);
+    socket.timeout(8000).emit(event, data, (err, res) => {
+      const error = err ? 'No answer from the server. Check your connection.' : res?.error;
+      if (error) toast(error, 'bad');
+      resolve(error ? { error } : res);
     });
   });
 }
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const shortUrl = (url) => url.replace(/^https?:\/\//, '');
+const lookingBack = (s) => s.index < s.reached;
+const canGoBack = (s) => (s.phase === 'reveal' && s.index > 0) || s.phase === 'leaderboard';
 
-// ---------- shared bits ----------
-function header(s, extra) {
-  return el('div', { class: 'live-top' },
-    el('span', { class: 'pill accent', text: s.phase === 'lobby' ? 'Lobby' : `Question ${s.index + 1} of ${s.total}` }),
-    el('span', { class: 'title grow', text: s.title }),
-    extra,
-    el('span', { class: 'pill', text: `Code ${s.code}` }),
-  );
-}
-
-// Answer tiles exactly as participants see them (same letters, colours and order)
-function answerTiles(q, { reveal = false } = {}) {
-  const grid = el('div', { class: 'answer-grid' });
-  q.options.forEach((opt, i) => {
-    const correct = reveal && q.correct.includes(i);
-    grid.append(el('div', { class: `answer opt-bg-${i}` + (reveal && q.correct.length && !correct ? ' dim' : '') + (correct ? ' is-correct' : '') },
-      el('span', { class: 'shape', text: LETTERS[i] }),
-      el('span', { text: opt }),
-      correct ? el('span', { class: 'mark' }, icon('check')) : null,
-    ));
-  });
-  return grid;
-}
-
-function distribution(q, summary) {
-  const counts = summary.counts || [];
-  const max = Math.max(1, ...counts);
-  const showCorrect = q.type !== 'poll' && q.correct.length;
-  return el('div', { class: 'vbars' }, q.options.map((opt, i) => el('div', { class: 'vbar' + (showCorrect && q.correct.includes(i) ? ' correct' : ''), title: opt },
-    el('div', { class: 'n', text: counts[i] || 0 }),
-    el('div', { class: `fill opt-bg-${i}`, style: { height: `${Math.max(2, ((counts[i] || 0) / max) * 100)}%`, opacity: showCorrect && !q.correct.includes(i) ? '.35' : '1', animationDelay: `${i * 0.05}s` } }),
-    el('div', { class: 'foot' }, showCorrect && q.correct.includes(i) ? icon('check', 15) : null, el('span', { text: LETTERS[i] })),
-  )));
-}
-
-function wordCloud(responses, { markCorrect = false } = {}) {
-  if (!responses?.length) return el('p', { class: 'muted center', text: 'No responses yet.' });
-  const max = Math.max(...responses.map((r) => r.count));
-  return el('div', { class: 'word-cloud card' }, responses.map((r, i) => el('span', {
-    text: r.text + (r.count > 1 ? ` ×${r.count}` : ''),
-    title: plural(r.count, 'response'),
-    style: {
-      fontSize: `${1 + (r.count / max) * 1.8}em`,
-      color: markCorrect ? (r.correct ? 'var(--good)' : 'var(--muted)') : `var(--opt-${i % 8})`,
-      animationDelay: `${Math.min(i, 20) * 0.03}s`,
+// ---------- host screens ----------
+// Each screen is { el, update(state) }: built once, then changed in place.
+function lobbyScreen(s) {
+  const count = el('b');
+  const unit = el('span', { class: 'muted' });
+  const locked = el('span', { class: 'pill warn' }, icon('lock', 12), 'Joining locked');
+  const names = nameChips((p) => el('span', { class: 'player-chip' }, p.name,
+    el('button', { title: `Remove ${p.name}`, 'aria-label': `Remove ${p.name}`, onclick: () => kick(p) }, icon('x', 14))));
+  const url = el('div', { class: 'join-url', text: shortUrl(s.joinUrl) });
+  const qr = el('div', {}, qrBox(s.joinUrl, 220));
+  let shownUrl = s.joinUrl;
+  return {
+    el: el('div', {},
+      el('div', { class: 'lobby' },
+        el('div', { class: 'card join-card' },
+          el('div', { class: 'eyebrow', text: 'Join at' }), url,
+          el('div', { class: 'eyebrow', style: { marginTop: '18px' }, text: 'Or enter code' }),
+          el('div', { class: 'big-code', text: s.code }),
+          el('div', { class: 'row', style: { marginTop: '18px' } },
+            el('button', { class: 'btn sm', onclick: () => copyText(state.joinUrl) }, icon('link', 14), 'Copy link'),
+            navigator.share ? el('button', { class: 'btn sm', onclick: () => navigator.share({ title: s.title, text: `Join "${s.title}"`, url: state.joinUrl }).catch(() => {}) }, icon('share', 14), 'Share') : null,
+            el('span', { class: 'grow' }),
+            el('button', { class: 'btn sm', onclick: () => setPresenting(true) }, icon('monitor', 14), 'Present')),
+          el('p', { class: 'small muted', style: { margin: '16px 0 0' }, text: 'This link works only for this session and stops working when you end it.' })),
+        qr),
+      el('div', { class: 'lobby-count' }, count, unit, locked),
+      names.el),
+    update(n) {
+      count.textContent = n.playerCount;
+      unit.textContent = n.playerCount === 1 ? 'participant' : 'participants';
+      locked.hidden = !n.locked;
+      names.update(n.players);
+      if (n.joinUrl !== shownUrl) { shownUrl = n.joinUrl; url.textContent = shortUrl(n.joinUrl); qr.replaceChildren(qrBox(n.joinUrl, 220)); }
     },
-  })));
+  };
 }
 
-function rankRows(rows) {
-  let rank = 0;
-  let prev = null;
-  return rows.map((p, i) => {
-    if (p.score !== prev) { rank = i + 1; prev = p.score; }
-    return { ...p, rank };
-  });
+// One question, from opening to results
+function questionScreen(s) {
+  const q = s.question;
+  const timer = q.timeLimit && s.phase === 'question' ? questionTimer(() => clock.now()) : null;
+  const tag = el('span', { class: 'qcard-tag', hidden: true });
+  const options = q.options.length ? optionList(q) : null;
+  const typed = el('div', { class: 'typed-area' });
+  const extra = el('div', { class: 'quiz-foot' });
+  const meterText = el('span', {}, el('b'), el('span'));
+  const meterFill = el('i');
+  const meter = el('div', { class: 'meter' }, meterText, el('div', { class: 'meter-track' }, meterFill));
+  let revealed = false;
+  return {
+    el: el('div', {}, questionCard(q, { timer, tag }), options ? options.el : typed, meter, extra),
+    update(n) {
+      const sum = n.summary;
+      const open = n.phase === 'question';
+      const out = open ? Math.max(n.connectedCount, sum.answered) : n.playerCount;
+      meterText.firstChild.textContent = sum.answered;
+      meterText.lastChild.textContent = ` of ${plural(out, open ? 'person' : 'player').replace('persons', 'people')} answered`;
+      meterFill.style.transform = `scaleX(${out ? Math.min(1, sum.answered / out) : 0})`;
+      if (open) {
+        if (timer) { if (n.questionEnd) timer.start(n.questionEnd, q.timeLimit * 1000); else timer.stop(); }
+        if (q.type === 'open') typed.replaceChildren(sum.responses?.length ? wordCloud(sum.responses) : el('p', { class: 'typing', text: 'Participants are typing their responses.' }));
+        else if (!options && !typed.firstChild) typed.append(el('p', { class: 'typing', text: 'Participants are typing their answers.' }));
+        return;
+      }
+      if (revealed) return;
+      revealed = true;
+      timer?.stop();
+      const scored = q.points > 0;
+      tag.hidden = false;
+      tag.textContent = scored ? `${sum.correctCount} of ${sum.answered} correct` : 'No points';
+      options?.update({ key: q.type === 'poll' ? null : q.correct, counts: sum.counts, showCounts: true, locked: true });
+      if (!options) typed.replaceChildren(q.type === 'open' ? wordCloud(sum.responses) : typedAnswers(sum.responses));
+      extra.replaceChildren(...[
+        q.type === 'short' && q.accepted.length ? acceptedAnswer(q.accepted) : null,
+        q.explanation ? explanation(q.explanation) : null].filter(Boolean));
+    },
+  };
 }
 
-function leaderboardList(rows, { streaks = true, from = 0, to = Infinity } = {}) {
-  if (!rows?.length) return el('p', { class: 'muted center', text: 'No players yet.' });
-  // rank the whole list first, so a shortened list (e.g. below the podium) keeps the real places
-  return el('div', { class: 'leaderboard' }, rankRows(rows).slice(from, to).map((p, i) => el('div', { class: 'lb-row', style: { animationDelay: `${i * 0.05}s` } },
-    el('span', { class: 'rk', 'data-rank': p.rank, text: p.rank }),
-    el('span', { class: 'nm', text: p.name }),
-    streaks && p.streak >= 3 ? el('span', { class: 'pill warn', title: 'Correct answers in a row' }, icon('flame', 13), p.streak) : null,
-    el('span', { class: 'sc', text: p.score.toLocaleString() }),
-  )));
+const still = (node) => ({ el: node, update() {} });
+
+function leaderboardScreen(s) {
+  return still(el('div', {}, el('h1', { class: 'stage-title', text: 'Leaderboard' }), board(s.leaderboard, { move: !lookingBack(s) })));
 }
 
-function podium(top) {
-  const place = (p, n) => p ? el('div', { class: `place p${n}` },
-    el('div', { class: 'who', text: p.name }),
-    el('div', { class: 'pts', text: `${p.score.toLocaleString()} pts` }),
-    el('div', { class: 'block', text: n })) : el('div', { class: 'place' });
-  return top.length ? el('div', { class: 'podium' }, place(top[1], 2), place(top[0], 1), place(top[2], 3)) : null;
+function endedScreen(s) {
+  const top = s.leaderboard || [];
+  return still(el('div', {},
+    el('h1', { class: 'stage-title', text: 'Final results' }),
+    el('p', { class: 'center muted', text: `${s.title} · ${plural(s.playerCount, 'participant')}` }),
+    podium(top),
+    board(top),
+    el('p', { class: 'center small muted', style: { marginTop: '18px' }, text: 'The join link no longer works. These results are saved under Past results on your dashboard.' })));
 }
 
 function qrBox(url, size) {
@@ -116,149 +142,69 @@ function qrBox(url, size) {
   return box;
 }
 
-// ---------- host phase views ----------
-function lobbyView(s) {
-  const chips = el('div', { class: 'players-cloud' },
-    s.players.length ? s.players.map((p) => el('span', { class: 'player-chip' + (p.connected ? '' : ' off') }, p.name,
-      el('button', { title: `Remove ${p.name}`, 'aria-label': `Remove ${p.name}`, onclick: () => kick(p) }, icon('x', 14))))
-      : el('p', { class: 'muted', text: 'Waiting for people to join.' }));
-  return el('div', {},
-    el('div', { class: 'lobby' },
-      el('div', { class: 'card join-card' },
-        el('div', { class: 'eyebrow', text: 'Join at' }),
-        el('div', { class: 'join-url', text: shortUrl(s.joinUrl) }),
-        el('div', { class: 'eyebrow', style: { marginTop: '18px' }, text: 'Or enter code' }),
-        el('div', { class: 'big-code', text: s.code }),
-        el('div', { class: 'row', style: { marginTop: '18px' } },
-          el('button', { class: 'btn sm', onclick: () => copyText(s.joinUrl) }, icon('link', 14), 'Copy link'),
-          navigator.share ? el('button', { class: 'btn sm', onclick: () => navigator.share({ title: s.title, text: `Join "${s.title}"`, url: s.joinUrl }).catch(() => {}) }, icon('share', 14), 'Share') : null,
-          el('span', { class: 'grow' }),
-          el('button', { class: 'btn sm', onclick: () => setPresenting(true) }, icon('monitor', 14), 'Present'),
-        ),
-        el('p', { class: 'small muted', style: { margin: '16px 0 0' }, text: 'This link works only for this session and stops working when you end it.' }),
-      ),
-      qrBox(s.joinUrl, 220),
-    ),
-    el('div', { class: 'lobby-count' },
-      el('b', { text: s.playerCount }), el('span', { class: 'muted', text: s.playerCount === 1 ? 'participant' : 'participants' }),
-      s.locked ? el('span', { class: 'pill warn' }, icon('lock', 12), 'Joining locked') : null),
-    chips,
-  );
-}
-
-function questionView(s) {
-  const q = s.question;
-  ring = q.timeLimit ? timerRing() : null;
-  const isChoice = q.options.length > 0;
-  return el('div', {},
-    header(s),
-    el('div', { class: 'q-meta' },
-      ring ? ring.el : el('span', { class: 'pill' }, icon('clock', 13), 'No timer'),
-      el('div', { class: 'stat' }, el('b', { id: 'answered', text: s.summary.answered }), el('span', { text: `of ${s.connectedCount} answered` }))),
-    el('div', { class: 'q-display', text: q.text }),
-    q.image ? el('img', { class: 'q-image', src: q.image, alt: '' }) : null,
-    q.type === 'multi' ? el('p', { class: 'q-hint', text: `Select ${q.selectCount} answers` }) : null,
-    isChoice ? answerTiles(q) : el('div', { class: 'card center' },
-      el('p', { class: 'muted', style: { margin: 0 }, text: q.type === 'open' ? 'Participants are typing their responses.' : 'Participants are typing their answers.' }),
-      el('div', { id: 'live-cloud' }, q.type === 'open' ? wordCloud(s.summary.responses) : null)),
-  );
-}
-
-function revealView(s) {
-  const q = s.question;
-  const sum = s.summary;
-  const scorable = q.points > 0;
-  const main = q.options.length ? distribution(q, sum) : wordCloud(sum.responses, { markCorrect: q.type === 'short' });
-  return el('div', {},
-    header(s, scorable ? el('span', { class: 'pill good', text: `${sum.correctCount} of ${sum.answered} correct` }) : el('span', { class: 'pill', text: plural(sum.answered, 'response') })),
-    el('div', { class: 'q-display', text: q.text }),
-    main,
-    q.options.length && q.type !== 'poll' ? el('div', { style: { marginTop: '18px' } }, answerTiles(q, { reveal: true })) : null,
-    q.type === 'short' && q.accepted.length ? el('p', { class: 'center', style: { marginTop: '12px' } }, el('span', { class: 'muted', text: 'Accepted: ' }), el('b', { text: q.accepted.join(' · ') })) : null,
-    q.explanation ? el('div', { class: 'explain' }, icon('bulb', 18), el('span', { text: q.explanation })) : null,
-  );
-}
-
-function leaderboardView(s) {
-  return el('div', {},
-    header(s),
-    el('h1', { class: 'center', style: { margin: '14px 0 22px' }, text: 'Leaderboard' }),
-    leaderboardList(s.leaderboard),
-  );
-}
-
-function endedView(s) {
-  const top = s.leaderboard || [];
-  return el('div', {},
-    el('h1', { class: 'center', style: { marginTop: '14px', fontSize: '1.9rem' }, text: 'Final results' }),
-    el('p', { class: 'center muted', text: `${s.title} · ${plural(s.playerCount, 'participant')}` }),
-    podium(top),
-    leaderboardList(top),
-    el('p', { class: 'center small muted', style: { marginTop: '18px' }, text: 'The join link no longer works. These results are saved under Past results on your dashboard.' }),
-  );
-}
-
 // ---------- presentation (projector) views ----------
 // Only the question and its options are shown. No answer counts, no answer key before the reveal,
 // no player controls. The correct answer appears only when the host reveals it, and only if the
 // quiz allows participants to see answers.
-function presentView(s) {
-  ring = null;
-  const top = el('div', { class: 'present-top' },
-    el('span', { class: 'logo' }, logoMark(26), wordmark(appName)),
-    s.phase !== 'lobby' && s.phase !== 'ended' ? el('span', { class: 'join-hint' },
-      el('span', { text: `Join at ${shortUrl(s.joinUrl).replace(/\/join\/.*$/, '/join')}` }), el('span', { text: 'with code' }), el('b', { text: s.code })) : null,
-  );
-  let body;
-  if (s.phase === 'lobby') {
-    body = el('div', {},
+function presentLobby(s) {
+  const count = el('b');
+  const unit = el('span', { class: 'muted' });
+  const names = nameChips((p) => el('span', { class: 'player-chip', text: p.name }));
+  return {
+    el: el('div', {},
       el('div', { class: 'lobby' },
         el('div', { class: 'join-card' },
           el('div', { class: 'present-title', style: { textAlign: 'left', marginBottom: '3vh' }, text: s.title }),
           el('div', { class: 'eyebrow', text: 'Join at' }),
           el('div', { class: 'join-url', text: shortUrl(s.joinUrl) }),
           el('div', { class: 'eyebrow', style: { marginTop: '3vh' }, text: 'Or go to the site and enter code' }),
-          el('div', { class: 'big-code', text: s.code }),
-        ),
-        qrBox(s.joinUrl, 300),
-      ),
-      el('div', { class: 'lobby-count' }, el('b', { text: s.playerCount }), el('span', { class: 'muted', text: s.playerCount === 1 ? 'person joined' : 'people joined' })),
-      el('div', { class: 'players-cloud' }, s.players.filter((p) => p.connected).slice(0, 80).map((p) => el('span', { class: 'player-chip', text: p.name }))),
-    );
-  } else if (s.phase === 'question' || s.phase === 'reveal') {
-    const q = s.question;
-    const reveal = s.phase === 'reveal';
-    const showKey = reveal && (s.settings.showAnswersToPlayers || q.type === 'poll');
-    if (!reveal && q.timeLimit) ring = timerRing();
-    let main;
-    if (q.options.length) {
-      main = q.type === 'poll' && reveal
-        ? distribution(q, s.summary)
-        : answerTiles(q, { reveal: showKey });
-    } else if (reveal && q.type === 'open') {
-      main = wordCloud(s.summary.responses);
-    } else if (reveal && q.type === 'short' && showKey && q.accepted.length) {
-      main = el('div', { class: 'present-hidden-note' }, 'Answer: ', el('b', { style: { color: 'var(--good)' }, text: q.accepted.join(' / ') }));
-    } else {
-      main = el('p', { class: 'present-hidden-note', text: reveal ? 'Time is up.' : 'Type your answer on your phone.' });
-    }
-    body = el('div', {},
-      el('div', { class: 'q-row' },
-        el('div', { class: 'q-count', text: `Question ${s.index + 1} of ${s.total}` }),
-        ring ? ring.el : null),
-      el('div', { class: 'q-display', text: q.text }),
-      q.image ? el('img', { class: 'q-image', src: q.image, alt: '' }) : null,
-      q.type === 'multi' && !reveal ? el('p', { class: 'q-hint', text: `Select ${q.selectCount} answers` }) : null,
-      main,
-      reveal && showKey && q.explanation ? el('div', { class: 'explain', style: { maxWidth: '1500px', margin: '3vh auto 0', width: '100%', fontSize: '1.4vw' } }, icon('bulb', 22), el('span', { text: q.explanation })) : null,
-    );
-  } else if (s.phase === 'leaderboard') {
-    body = el('div', {}, el('h1', { class: 'present-title', text: 'Leaderboard' }), leaderboardList(s.leaderboard, { streaks: false }));
-  } else {
-    const lb = s.leaderboard || [];
-    body = el('div', {}, el('h1', { class: 'present-title', style: { marginBottom: '1vh' }, text: 'Final results' }), podium(lb), lb.length > 3 ? leaderboardList(lb, { streaks: false, from: 3, to: 8 }) : null);
-  }
-  return [top, el('div', { class: 'present-body' }, body)];
+          el('div', { class: 'big-code', text: s.code })),
+        qrBox(s.joinUrl, 300)),
+      el('div', { class: 'lobby-count' }, count, unit),
+      names.el),
+    update(n) {
+      count.textContent = n.playerCount;
+      unit.textContent = n.playerCount === 1 ? 'person joined' : 'people joined';
+      names.update(n.players.filter((p) => p.connected).slice(0, 80));
+    },
+  };
+}
+
+function presentQuestion(s) {
+  const q = s.question;
+  const timer = q.timeLimit && s.phase === 'question' ? questionTimer(() => clock.now()) : null;
+  const options = q.options.length ? optionList(q) : null;
+  const typed = el('p', { class: 'present-hidden-note', text: 'Type your answer on your phone.' });
+  const extra = el('div', { class: 'quiz-foot' });
+  let revealed = false;
+  return {
+    el: el('div', {}, questionCard(q, { timer }), options ? options.el : typed, extra),
+    update(n) {
+      // While a question is open nothing here changes as answers come in, so the screen gives nothing away.
+      if (n.phase === 'question') {
+        if (timer) { if (n.questionEnd) timer.start(n.questionEnd, q.timeLimit * 1000); else timer.stop(); }
+        return;
+      }
+      if (revealed) return;
+      revealed = true;
+      timer?.stop();
+      const showKey = n.settings.showAnswersToPlayers;
+      options?.update(q.type === 'poll' ? { counts: n.summary.counts, locked: true } : { key: showKey ? q.correct : null, locked: true });
+      if (q.type === 'open') typed.replaceWith(wordCloud(n.summary.responses));
+      else if (!options) typed.textContent = 'Time is up.';
+      extra.replaceChildren(...[
+        q.type === 'short' && showKey && q.accepted.length ? acceptedAnswer(q.accepted) : null,
+        showKey && q.explanation ? explanation(q.explanation) : null].filter(Boolean));
+    },
+  };
+}
+
+function presentScreen(s) {
+  if (s.phase === 'lobby') return presentLobby(s);
+  if (s.phase === 'question' || s.phase === 'reveal') return presentQuestion(s);
+  if (s.phase === 'leaderboard') return still(el('div', {}, el('h1', { class: 'present-title', text: 'Leaderboard' }), board(s.leaderboard, { streaks: false, move: !lookingBack(s), to: 8 })));
+  const lb = s.leaderboard || [];
+  return still(el('div', {}, el('h1', { class: 'present-title', style: { marginBottom: '1vh' }, text: 'Final results' }), podium(lb), lb.length > 3 ? board(lb, { streaks: false, from: 3, to: 8 }) : null));
 }
 
 let idleTimer = null;
@@ -268,7 +214,8 @@ function presentControls(s) {
       ? el('button', { class: 'btn sm', title: 'Close this window', onclick: () => window.close() }, icon('x', 15), 'Close')
       : el('button', { class: 'btn sm', title: 'Back to the host screen (Esc)', onclick: () => setPresenting(false) }, icon('shrink', 15), 'Exit'),
     el('button', { class: 'btn sm icon', title: 'Full screen (F)', 'aria-label': 'Full screen', onclick: toggleFullscreen }, icon('expand', 15)),
-    s.phase === 'reveal' && !/Leaderboard|Finish/.test(nextLabel(s))
+    canGoBack(s) ? el('button', { class: 'btn sm', title: 'Previous question (←)', onclick: previous }, icon('arrow-left', 15), 'Previous') : null,
+    s.phase === 'reveal' && !lookingBack(s) && !/Leaderboard|Finish/.test(nextLabel(s))
       ? el('button', { class: 'btn sm', onclick: () => emit('host:leaderboard') }, icon('trophy', 15), 'Leaderboard') : null,
     s.phase !== 'ended' ? el('button', { class: 'btn sm primary', onclick: next }, nextLabel(s), icon('arrow-right', 15)) : null,
   );
@@ -285,36 +232,67 @@ function wakeControls() {
 function renderPresent(s) {
   let root = $('#present');
   if (!root) {
-    root = el('div', { id: 'present', class: 'present', 'aria-live': 'polite' });
+    root = el('div', { id: 'present', class: 'present', 'aria-live': 'polite' },
+      el('div', { class: 'present-top' }, el('span', { class: 'logo' }, logoMark(26), wordmark(appName)), el('span', { class: 'join-hint' })),
+      el('div', { class: 'present-body' }, el('div', { class: 'quiz quiz-present' })));
     document.body.append(root);
+    shownKey = '';
   }
-  const key = `${s.phase}:${s.index}`;
-  const changed = key !== presentKey;
-  if (changed) {
-    presentKey = key;
-    swap(root, ...presentView(s));
-  } else if (s.phase === 'lobby' || s.phase === 'ended') {
-    root.replaceChildren(...presentView(s)); // new players joining
+  const inQuiz = s.phase !== 'lobby' && s.phase !== 'ended';
+  const hint = $('.join-hint', root);
+  hint.hidden = !inQuiz;
+  if (inQuiz && !hint.firstChild) {
+    hint.append(el('span', { text: `Join at ${shortUrl(s.joinUrl).replace(/\/join\/.*$/, '/join')}` }), el('span', { text: 'with code' }), el('b', { text: s.code }));
   }
-  // While a question is open nothing on the projector changes as answers come in
-  // (the running timer keeps its element), so the screen gives nothing away.
-  if (changed || s.phase === 'lobby' || !$('.present-controls')) {
-    const old = $('.present-controls');
+  const key = screenKey(s);
+  if (key !== shownKey) {
+    shown = presentScreen(s);
+    slide($('.quiz-present', root), shown.el, place(s) < shownIndex ? -1 : 1);
+    shownKey = key;
+    shownIndex = place(s);
+  }
+  shown.update(s);
+  fitPresent();
+
+  const controlsKey = `${s.phase}:${s.index}:${s.playerCount > 0}`;
+  const old = $('.present-controls');
+  if (!old || old.dataset.key !== controlsKey) {
     const wasIdle = old?.classList.contains('idle');
     old?.remove();
     const bar = presentControls(s);
+    bar.dataset.key = controlsKey;
     if (wasIdle) bar.classList.add('idle');
     document.body.append(bar);
     if (!old) wakeControls(); // first time: show briefly, then fade out
   }
 }
 
+// A long question is made smaller until all of it is on the screen
+function fitPresent() {
+  const body = $('.present-body');
+  const quiz = $('.quiz-present');
+  if (!body || !shown) return;
+  const css = getComputedStyle(body);
+  const room = body.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom);
+  for (let fit = 1; fit > 0.4; fit -= 0.06) {
+    quiz.style.setProperty('--fit', fit.toFixed(2));
+    if (shown.el.offsetHeight <= room) return;
+  }
+}
+window.addEventListener('resize', fitPresent);
+document.addEventListener('load', (e) => { if (e.target.matches?.('.present img')) fitPresent(); }, true);
+
+// A question keeps one screen from opening to results; everything else is a screen of its own.
+const screenKey = (s) => (s.phase === 'question' || s.phase === 'reveal' ? `q${s.index}` : `${s.phase}${s.index}`);
+// where a screen sits in the running order, to know which way to slide
+const place = (s) => s.index + (s.phase === 'leaderboard' ? 0.5 : s.phase === 'ended' ? 1000 : 0);
+
 function setPresenting(on) {
   if (projectorWindow) return;
   presenting = on;
   document.body.classList.toggle('presenting', on);
   if (on) {
-    presentKey = '';
+    shownKey = '';
     drawerOpen = false;
     renderDrawer();
     if (state) render(state);
@@ -324,7 +302,7 @@ function setPresenting(on) {
     $('#present')?.remove();
     $('.present-controls')?.remove();
     if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
-    renderedKey = '';
+    currentKey = '';
     if (state) render(state);
   }
 }
@@ -343,6 +321,7 @@ function openProjectorWindow() {
 // ---------- controls ----------
 function nextLabel(s) {
   const last = s.index >= s.total - 1;
+  if (lookingBack(s) && (s.phase === 'reveal' || s.phase === 'leaderboard')) return 'Next';
   switch (s.phase) {
     case 'lobby': return 'Start';
     case 'question': return 'Reveal answer';
@@ -359,7 +338,16 @@ async function next() {
   if (state.phase === 'lobby' && !state.playerCount) {
     if (!(await confirmDialog('Nobody has joined yet. Start anyway?', { okText: 'Start' }))) return;
   }
-  emit('host:next');
+  // tells the server what was on screen, so a click that lands just as the timer ends isn't used twice
+  emit('host:next', { from: { phase: state.phase, index: state.index } });
+}
+
+function previous() {
+  if (state && canGoBack(state)) emit('host:previous');
+}
+
+function goToQuestion(index) {
+  if (state && (index !== state.index || state.phase === 'leaderboard')) emit('host:goto', { index });
 }
 
 async function kick(p) {
@@ -393,10 +381,9 @@ function renderControls(s) {
       el('span', { class: 'sep' }),
       el('button', { class: 'btn sm', title: 'Show the presentation view on this screen (P)', onclick: () => setPresenting(true) }, icon('monitor', 14), 'Present'),
       el('button', { class: 'btn sm ghost', title: 'Open the presentation view in a separate window for a second screen or projector', onclick: openProjectorWindow }, icon('external', 14), 'Projector window'),
-      s.phase !== 'lobby' && s.nextTitle && (s.phase === 'reveal' || s.phase === 'leaderboard') ? el('span', { class: 'up-next', text: `Up next: ${s.nextTitle}` }) : null,
       el('span', { class: 'grow' }),
       s.phase !== 'lobby' ? el('button', { class: 'btn sm ghost', 'aria-pressed': String(drawerOpen), title: 'Live standings, only on your screen', onclick: toggleDrawer }, icon('trophy', 14), 'Standings') : null,
-      s.phase === 'reveal' && !/Leaderboard|Finish/.test(nextLabel(s))
+      s.phase === 'reveal' && !lookingBack(s) && !/Leaderboard|Finish/.test(nextLabel(s))
         ? el('button', { class: 'btn sm ghost', title: 'Show the leaderboard on every screen', onclick: () => emit('host:leaderboard') }, 'Show leaderboard') : null,
       s.phase === 'question' && s.question.timeLimit ? el('button', { class: 'btn sm ghost', onclick: () => emit('host:restartTimer') }, icon('refresh', 14), 'Restart timer') : null,
       el('button', {
@@ -404,6 +391,11 @@ function renderControls(s) {
           if (await confirmDialog('End the session now and show final results? Participants will no longer be able to answer.', { okText: 'End session', danger: true })) emit('host:end');
         },
       }, icon('stop', 14), 'End'),
+      lookingBack(s) ? el('button', { class: 'btn sm', onclick: () => goToQuestion(s.reached) }, `Back to question ${s.reached + 1}`) : null,
+      s.phase !== 'lobby' ? el('button', {
+        class: 'btn lg', disabled: !canGoBack(s), onclick: previous,
+        title: s.phase === 'question' ? 'Reveal the answer first, then you can go back' : '← also works',
+      }, icon('arrow-left', 16), 'Previous') : null,
       el('button', { class: 'btn primary lg', id: 'next-btn', title: 'Space or → also works', onclick: next }, nextLabel(s), icon('arrow-right', 16)),
     );
   }
@@ -433,7 +425,7 @@ function renderDrawer() {
       el('h2', { style: { margin: 0, fontSize: '1rem' }, text: 'Live standings' }),
       el('button', { class: 'btn ghost icon sm', 'aria-label': 'Close standings', onclick: toggleDrawer }, icon('x', 16))),
     el('p', { class: 'small muted', style: { marginTop: 0 }, text: `${plural(state.playerCount, 'player')} · visible only to you` }),
-    state.players.length ? el('ol', { class: 'lb-mini' }, rankRows(state.players).map((p) => el('li', { class: p.connected ? '' : 'off', title: p.connected ? '' : 'Disconnected' },
+    state.players.length ? el('ol', { class: 'lb-mini' }, withRanks(state.players).map((p) => el('li', { class: p.connected ? '' : 'off', title: p.connected ? '' : 'Disconnected' },
       el('span', { class: 'rk', text: p.rank }),
       el('span', { class: 'nm', text: p.name }),
       answering && p.answered ? el('span', { title: 'Answered' }, icon('check', 14)) : null,
@@ -450,42 +442,51 @@ function render(s) {
 
   if (presenting) {
     renderPresent(s);
-    startTick();
     return;
   }
   // Bottom ad only between rounds (lobby / final results), never while a question is on screen.
   $('#ad-wrap').hidden = !(s.phase === 'lobby' || s.phase === 'ended');
 
-  const key = `${s.phase}:${s.index}`;
   const stage = $('#stage');
-  if (key !== renderedKey || s.phase === 'lobby' || s.phase === 'ended') {
-    let view;
-    if (s.phase === 'lobby') view = lobbyView(s);
-    else if (s.phase === 'question') view = questionView(s);
-    else if (s.phase === 'reveal') view = revealView(s);
-    else if (s.phase === 'leaderboard') view = leaderboardView(s);
-    else view = endedView(s);
-    if (key !== renderedKey) swap(stage, view); else stage.replaceChildren(view);
-    renderedKey = key;
-  } else if (s.phase === 'question') {
-    // light update while answers come in
-    const a = $('#answered');
-    if (a) { a.textContent = s.summary.answered; a.nextElementSibling.textContent = `of ${s.connectedCount} answered`; }
-    if (s.question.type === 'open') $('#live-cloud')?.replaceChildren(wordCloud(s.summary.responses));
+  if (!$('.quiz-host', stage)) {
+    stage.replaceChildren(el('div', { class: 'quiz quiz-host' }, hostTop.el, el('div', { class: 'quiz-stage' })));
+    currentKey = '';
   }
+  hostTop.update(s);
+  const key = screenKey(s);
+  if (key !== currentKey) {
+    if (s.phase === 'lobby') current = lobbyScreen(s);
+    else if (s.phase === 'question' || s.phase === 'reveal') current = questionScreen(s);
+    else if (s.phase === 'leaderboard') current = leaderboardScreen(s);
+    else current = endedScreen(s);
+    slide($('.quiz-stage', stage), current.el, place(s) < currentIndex ? -1 : 1);
+    currentKey = key;
+    currentIndex = place(s);
+    if (window.scrollY > 60) window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  current.update(s);
   renderControls(s);
   renderDrawer();
-  startTick();
 }
 
-function startTick() {
-  clearInterval(tick);
-  if (!state || state.phase !== 'question' || !ring || !state.questionEnd) return;
-  const total = state.question.timeLimit * 1000;
-  const update = () => ring.set(state.questionEnd - clock.now(), total);
-  update();
-  tick = setInterval(update, 200);
-}
+// title, join code and progress above every question
+const hostTop = (() => {
+  const title = el('span', { class: 'title grow' });
+  const back = el('span', { class: 'pill warn', text: 'Looking back' });
+  const joinCode = el('span', { class: 'pill' });
+  const progress = steps(goToQuestion);
+  const root = el('div', { class: 'live-top' }, title, back, joinCode, progress.el);
+  return {
+    el: root,
+    update(s) {
+      root.hidden = s.phase === 'lobby' || s.phase === 'ended';
+      title.textContent = s.title;
+      back.hidden = !lookingBack(s);
+      joinCode.textContent = `Code ${s.code}`;
+      progress.update({ total: s.total, current: s.index, done: s.phase === 'question' ? s.reached : s.reached + 1, canPick: s.phase === 'reveal' || s.phase === 'leaderboard' });
+    },
+  };
+})();
 
 // ---------- socket ----------
 socket.on('connect', async () => {
@@ -507,10 +508,14 @@ socket.on('host:state', render);
 
 document.addEventListener('keydown', (e) => {
   if (e.target.closest('input, textarea, select, .modal') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if ([' ', 'Enter'].includes(e.key) && e.target.closest('button, a')) return; // a button reached with Tab does its own job
   // presentation clickers send PageDown / PageUp / arrow keys
   if ([' ', 'ArrowRight', 'Enter', 'PageDown'].includes(e.key) && state && state.phase !== 'ended') {
     e.preventDefault();
-    next();
+    if (!e.repeat) next(); // holding the key down must not race through the quiz
+  } else if (['ArrowLeft', 'PageUp'].includes(e.key)) {
+    e.preventDefault();
+    if (!e.repeat) previous();
   } else if (e.key === 'f' || e.key === 'F') {
     if (presenting) toggleFullscreen();
   } else if ((e.key === 'p' || e.key === 'P') && !projectorWindow) {
@@ -519,6 +524,8 @@ document.addEventListener('keydown', (e) => {
     setPresenting(false);
   }
 });
+// after a mouse click the keys go back to controlling the quiz
+document.addEventListener('click', (e) => { if (e.detail) e.target.closest?.('button')?.blur(); });
 document.addEventListener('mousemove', () => { if (presenting) wakeControls(); });
 // Leaving full screen with Esc ends presenting on this screen too
 let wasFullscreen = false;

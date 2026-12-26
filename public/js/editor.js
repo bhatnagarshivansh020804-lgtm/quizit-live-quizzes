@@ -514,7 +514,7 @@ function showImportBanner(msg) {
 async function goLive(e) {
   const btn = e.currentTarget;
   if (!quiz.questions.length) return toast('Add at least one question first.', 'bad');
-  const noAnswer = quiz.questions.filter((q) => ['single', 'multi', 'truefalse'].includes(q.type) && !q.correct.length).length;
+  const noAnswer = quiz.questions.filter((q) => (q.type === 'short' ? !q.accepted.length : ['single', 'multi', 'truefalse'].includes(q.type) && !q.correct.length)).length;
   const empty = quiz.questions.filter((q) => !q.text.trim()).length;
   if (noAnswer || empty) {
     const parts = [];

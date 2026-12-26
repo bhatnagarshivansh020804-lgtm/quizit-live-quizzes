@@ -340,6 +340,16 @@ check('answer slide, answer key and repeated slide are matched to slide question
   assert.deepEqual(res.questions.map((q) => [q.text, q.correct, q.options[3]]), [['First?', [1], 'Saturn'], ['Second?', [2], 'Saturn'], ['Third?', [3], 'Saturn']]);
 });
 
+check('one forgotten dot or space does not lose the options', () => {
+  const ask = '1. The angle between the ecliptic and the celestial equator is:\n';
+  for (const text of ['A 23.44\nB. 45°\nC.0°\nD. 66.5°\nAnswer: A', 'A. 23.44\nB 45°\nC. 0°\nD. 66.5°\nAnswer: A', 'A 23.44  B. 45°  C.0°  D. 66.5°\nAnswer: A']) {
+    const [q] = partsToQuestions([{ kind: 'text', text: ask + text }]).questions;
+    assert.deepEqual([q.options, q.correct], [['23.44', '45°', '0°', '66.5°'], [0]]);
+  }
+  const [q] = partsToQuestions([{ kind: 'text', text: '1. Pick one:\nA. A cat sat\nB. J.K. Rowling\nC. Vitamin C is good\nD. None\nAnswer: B' }]).questions;
+  assert.deepEqual(q.options, ['A cat sat', 'J.K. Rowling', 'Vitamin C is good', 'None']);
+});
+
 check('ordinary lecture slides are not questions', () => {
   assert.equal(slideQuestion([box(0, 0, 9, 1, 'Photosynthesis'), box(0, 2, 9, 3, 'Plants make food\nOxygen is released')]), null);
   assert.equal(slideQuestion([box(0, 0, 9, 1, 'What is stacking?'), box(0, 2, 9, 3, 'It combines many photos.')]), null);

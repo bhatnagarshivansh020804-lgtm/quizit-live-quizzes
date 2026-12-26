@@ -254,10 +254,38 @@ function joinLoneLetters(lines) {
   return out;
 }
 
+// "A 23.44 / B. 45° / C.0°": one forgotten dot or space must not lose the whole set of options.
+// Repaired only when the letters run A, B, C… and most of them are written properly.
+function repairMarkers(lines) {
+  const out = lines.slice();
+  const LINE = /^([A-J])([.)]?)\s*(?=\S)/;
+  for (let i = 0; i < out.length; i++) {
+    if (!/^A[.)\s]/.test(out[i])) continue;
+    const run = [];
+    for (let j = i; j < out.length && run.length < 10; j++) {
+      if (!out[j]) continue;
+      const m = LINE.exec(out[j]);
+      if (!m || m[1] !== 'ABCDEFGHIJ'[run.length] || (!m[2] && out[j][1] !== ' ')) break;
+      run.push({ j, mark: m[2], rest: out[j].slice(m[0].length) });
+    }
+    const marked = run.filter((r) => r.mark);
+    if (run.length >= 3 && marked.length * 2 > run.length && marked.every((r) => r.mark === marked[0].mark)) {
+      run.forEach((r, n) => { out[r.j] = `${'ABCDEFGHIJ'[n]}${marked[0].mark} ${r.rest}`; });
+      continue;
+    }
+    // the same thing with all options on one line
+    const inline = /^A([.)]?)\s*(.+?)\sB([.)])\s*(.+?)\sC\3\s*(.+?)(?:\sD\3\s*(.+?))?(?:\sE\3\s*(.+))?$/.exec(out[i]);
+    if (inline && (!inline[1] || inline[1] === inline[3])) {
+      out[i] = [inline[2], ...inline.slice(4)].filter(Boolean).map((t, n) => `${'ABCDE'[n]}${inline[3]} ${t}`).join(' ');
+    }
+  }
+  return out;
+}
+
 // ---------- main ----------
 export function parseMcqText(raw) {
   const all = normalize(raw).split('\n').map((l) => l.replace(/\s+/g, ' ').trim());
-  const lines = joinLoneLetters(all.filter((l) => !isNoise(l)));
+  const lines = repairMarkers(joinLoneLetters(all.filter((l) => !isNoise(l))));
   const { key, body } = extractAnswerKey(lines);
 
   const questions = [];

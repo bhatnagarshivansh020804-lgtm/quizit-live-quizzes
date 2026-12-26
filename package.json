@@ -7,6 +7,7 @@
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
     "test:parser": "node --no-warnings scripts/test-parser.mjs",
+    "test:live": "node scripts/test-live.mjs",
     "build": "node scripts/build.js"
   },
   "engines": {

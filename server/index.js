@@ -94,7 +94,7 @@ app.use((req, res, next) => {
 });
 app.get('/healthz', (req, res) => res.type('text').send('ok'));
 app.use(compression());
-const OUTSIDE_OK = /^\/(join(\/[^/]*)?|api\/config|api\/me|api\/sessions\/[^/]+|css\/.*|js\/.*|vendor\/fonts\/.*|favicon[^/]*|privacy|terms)$/;
+const OUTSIDE_OK = /^\/(join(\/[^/]*)?|api\/config|api\/me|api\/sessions\/[^/]+|(v\/\w+\/)?(css|js)\/.*|vendor\/fonts\/.*|favicon[^/]*|privacy|terms)$/;
 app.use((req, res, next) => {
   if (!isOutside(req)) return next();
   delete req.headers.cookie; // never signed in through the join link
@@ -102,13 +102,29 @@ app.use((req, res, next) => {
   const read = req.method === 'GET' || req.method === 'HEAD';
   if ((read && OUTSIDE_OK.test(req.path) && !/%|\.\./.test(req.path)) || (req.method === 'POST' && req.path === '/api/feedback')) return next();
   if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Not found.' });
-  return res.status(404).sendFile(path.join(PUB, '404.html'));
+  return res.status(404).type('html').send(html('404.html'));
 });
 app.use(express.json({ limit: '2mb' }));
 app.use(auth.attachUser);
 
 const PUB = path.join(__dirname, '..', 'public');
-const page = (name) => (req, res) => res.sendFile(path.join(PUB, name));
+// Scripts and styles are linked as /v/<fingerprint>/js/… so browsers can keep them for good, and
+// every update is picked up at once: a changed file changes the fingerprint and with it the address.
+const VERSION = (() => {
+  const fs = require('fs');
+  const hash = crypto.createHash('sha256');
+  for (const dir of ['css', 'js']) for (const f of fs.readdirSync(path.join(PUB, dir)).sort()) hash.update(f).update(fs.readFileSync(path.join(PUB, dir, f)));
+  return hash.digest('hex').slice(0, 10);
+})();
+const versioned = (html) => (isProd ? html.replace(/(href|src)="\/(css|js)\//g, `$1="/v/${VERSION}/$2/`) : html);
+const htmlCache = new Map();
+function html(name) {
+  if (!isProd || !htmlCache.has(name)) htmlCache.set(name, versioned(require('fs').readFileSync(path.join(PUB, name), 'utf8')));
+  return htmlCache.get(name);
+}
+const page = (name) => (req, res) => res.type('html').set('Cache-Control', 'no-cache').send(html(name));
+app.use('/v/:version', (req, res, next) => (/^\/(css|js)\//.test(req.path) ? next() : res.status(404).end()),
+  express.static(PUB, { maxAge: '365d', immutable: true, index: false }));
 
 // ---------- public config ----------
 function publicConfig(req) {
@@ -409,7 +425,7 @@ app.get(['/join', '/join/:code'], (req, res, next) => {
     return next(); // the normal page still works, just with more requests
   }
   const gzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
-  res.type('html').set('Vary', 'Accept-Encoding').set('Cache-Control', 'private, max-age=600');
+  res.type('html').set('Vary', 'Accept-Encoding').set('Cache-Control', 'private, no-cache');
   if (gzip) res.set('Content-Encoding', 'gzip');
   return res.send(gzip ? joinPage.gzip : joinPage.plain);
 }, page('play.html'));
@@ -417,13 +433,11 @@ app.get('/explore', page('explore.html'));
 app.get('/admin/feedback', auth.requirePage, page('admin.html'));
 // Public quiz page: the title and description go into the HTML so link previews and search engines see them
 const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-let quizPageTpl = null;
 app.get('/q/:id', (req, res) => {
   const q = store.getPublicQuiz(req.params.id, { admin: isAdmin(req.user) });
-  if (!q) return res.status(404).sendFile(path.join(PUB, '404.html'));
-  if (!quizPageTpl || !isProd) quizPageTpl = require('fs').readFileSync(path.join(PUB, 'quiz.html'), 'utf8');
+  if (!q) return res.status(404).type('html').send(html('404.html'));
   const desc = q.description || `A free ${q.questions.length}-question ${q.category ? q.category.toLowerCase() + ' ' : ''}quiz. Practise it online or host it live.`;
-  res.type('html').send(quizPageTpl
+  res.type('html').send(html('quiz.html')
     .replaceAll('{qtitle}', escHtml(q.title))
     .replaceAll('{qdesc}', escHtml(desc.slice(0, 200)))
     .replaceAll('{app}', escHtml(config.appName)));
@@ -466,10 +480,10 @@ app.get('/vendor/tessdata/:file', (req, res) => {
     headers: { 'Content-Type': 'application/octet-stream' },
   });
 });
-app.use(express.static(PUB, { extensions: ['html'], maxAge: isProd ? '1h' : 0 }));
+app.use(express.static(PUB, { extensions: ['html'], maxAge: 0 }));
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
-app.use((req, res) => res.status(404).sendFile(path.join(PUB, '404.html')));
+app.use((req, res) => res.status(404).type('html').send(html('404.html')));
 
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {

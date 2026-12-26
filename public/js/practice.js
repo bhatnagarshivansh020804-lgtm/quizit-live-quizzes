@@ -1,18 +1,18 @@
 // Public quiz page: details, then a self-paced practice run with instant feedback.
 // Practice is for one person on their own; nothing about the answers is sent to the server.
-import { api, getConfig, getMe, renderHeader, renderFooter, mountAds, toast, el, $, icon, swap, setTheme, LETTERS, modal, wordmark } from './common.js';
+import { api, getConfig, getMe, renderHeader, renderFooter, mountAds, toast, el, $, icon, swap, setTheme, modal, wordmark } from './common.js';
+import { slide, questionCard, optionList, acceptedAnswer, explanation, resultBanner, steps } from './quiz-ui.js';
 import { useQuiz } from './public-cards.js';
 
 const quizId = decodeURIComponent(location.pathname.split('/')[2] || '');
 const params = new URLSearchParams(location.search);
 const SCORED = ['single', 'multi', 'truefalse', 'short'];
-const TYPE_NAME = { single: 'Choose one', multi: 'Choose all that apply', truefalse: 'True or false', poll: 'Poll', short: 'Type the answer', open: 'Open response' };
 
 let quiz = null;
 let me = null;
 let info = {};
 let appName = 'Quiz!t';
-let run = null; // { i, answers: [{ value, correct }], picked: Set }
+let run = null; // { i, answers: [{ value, correct }], stage, progress, current }
 
 const view = () => $('#app');
 const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
@@ -96,117 +96,120 @@ function report() {
 
 // ---------- practice ----------
 function start() {
-  run = { i: 0, answers: [], picked: new Set() };
-  api(`/api/public/quizzes/${quiz.id}/attempt`, { method: 'POST' }).catch(() => {});
+  const total = quiz.questions.length;
+  const score = el('span', { class: 'score' });
+  const progress = steps((i) => go(i));
+  const stage = el('div', { class: 'quiz-stage' });
+  run = { i: 0, answers: Array(total).fill(null), stage, progress, score, current: null };
+  if (!attemptCounted) {
+    attemptCounted = true;
+    api(`/api/public/quizzes/${quiz.id}/attempt`, { method: 'POST' }).catch(() => {});
+  }
   history.replaceState(null, '', location.pathname + '#practice');
-  swap(view(), question());
+  showBottomAd(false); // no ads while a question is on screen
+  swap(view(), el('div', { class: 'quiz quiz-play' }, el('div', { class: 'pq-top' }, progress.el, score), stage));
+  go(0);
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
+let attemptCounted = false;
 
-function top() {
-  const n = quiz.questions.length;
-  const correct = run.answers.filter((a) => a.correct).length;
-  return el('div', { class: 'pq-top' },
-    el('span', { class: 'count', text: `${Math.min(run.i + 1, n)} / ${n}` }),
-    el('div', { class: 'progress', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': n, 'aria-valuenow': run.answers.length },
-      el('i', { style: { width: `${(run.answers.length / n) * 100}%` } })),
-    el('span', { class: 'score', text: `${correct} correct` }));
+const markOf = (a) => (!a ? '-' : a.correct === null ? 'n' : a.correct ? 'c' : 'w');
+
+function refreshTop() {
+  const total = quiz.questions.length;
+  run.progress.update({ total, current: run.i, pickable: total, canPick: true, marks: run.answers.map(markOf).join('') });
+  run.score.textContent = `${run.answers.filter((a) => a?.correct).length} correct`;
 }
 
-function question() {
-  showBottomAd(false); // no ads while a question is on screen
-  const q = quiz.questions[run.i];
-  const done = run.answers[run.i];
-  let input = null;
+// Any question can be opened at any time; one that was answered shows its result again.
+function go(i) {
+  if (i < 0) return;
+  if (i >= quiz.questions.length) return results();
+  const dir = i < run.i ? -1 : 1;
+  run.i = i;
+  run.current = questionScreen(i);
+  slide(run.stage, run.current.el, dir);
+  refreshTop();
+  if (window.scrollY > 120) window.scrollTo({ top: 0, behavior: 'smooth' });
+}
 
-  if (q.options.length) {
-    const grid = el('div', { class: 'answer-grid' });
-    q.options.forEach((opt, i) => {
-      let cls = `answer opt-bg-${i}`;
-      const mine = done ? [].concat(done.value).includes(i) : run.picked.has(i);
-      if (mine) cls += ' selected';
-      if (done && done.correct !== null) {
-        if (q.correct.includes(i)) cls += ' is-correct';
-        else if (!mine) cls += ' dim';
-      } else if (done && !mine) cls += ' dim';
-      grid.append(el('button', {
-        class: cls, disabled: !!done, 'data-key': LETTERS[i],
-        onclick: () => {
-          if (q.type === 'multi') { run.picked.has(i) ? run.picked.delete(i) : run.picked.add(i); refresh(); } else answer(i);
-        },
-      },
-      el('span', { class: 'shape', text: LETTERS[i] }),
-      el('span', { text: opt }),
-      done && done.correct !== null && q.correct.includes(i) ? el('span', { class: 'mark' }, icon('check')) : null));
-    });
-    input = el('div', {}, grid,
-      q.type === 'multi' && !done ? el('button', {
-        class: 'btn primary lg', style: { width: '100%', marginTop: '14px' }, disabled: !run.picked.size,
-        text: run.picked.size ? 'Check answer' : 'Select answers', onclick: () => answer([...run.picked]),
-      }) : null);
-  } else if (!done) {
-    const box = el('input', { class: 'input', maxlength: 200, placeholder: q.type === 'open' ? 'Type your response…' : 'Type your answer…', autocomplete: 'off', 'aria-label': 'Your answer' });
-    input = el('form', { class: 'text-answer', onsubmit: (e) => { e.preventDefault(); if (box.value.trim()) answer(box.value.trim()); } },
-      box, el('button', { class: 'btn primary', type: 'submit', text: q.type === 'open' ? 'Submit' : 'Check' }));
-    setTimeout(() => box.focus(), 60);
-  } else {
-    input = el('div', { class: 'card center' }, el('span', { class: 'muted', text: 'Your answer: ' }), el('b', { text: done.value }));
+function questionScreen(i) {
+  const q = { ...quiz.questions[i], index: i, total: quiz.questions.length, selectCount: quiz.questions[i].correct.length };
+  const multi = q.type === 'multi';
+  const last = i === quiz.questions.length - 1;
+  const picked = new Set();
+  const input = el('div', {});
+  const foot = el('div', { class: 'quiz-foot' });
+  const options = q.options.length ? optionList(q, {
+    onPick: (n) => {
+      if (run.answers[i]) return;
+      if (!multi) return answer(n);
+      if (picked.has(n)) picked.delete(n); else picked.add(n);
+      paint();
+    },
+  }) : null;
+  const submit = multi ? el('button', { class: 'btn primary lg wide', type: 'button', onclick: () => answer([...picked]) }) : null;
+  const onward = el('button', { class: 'btn lg', type: 'button', onclick: () => go(i + 1) });
+  if (options) input.append(...[options.el, submit].filter(Boolean));
+
+  function answer(value) {
+    run.answers[i] = { value, correct: check(q, value) };
+    paint();
+    refreshTop();
+    onward.focus({ preventScroll: true });
+    foot.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
-  const last = run.i === quiz.questions.length - 1;
-  const nextBtn = done ? el('button', { class: 'btn primary lg', id: 'next', onclick: next }, last ? 'See my score' : 'Next question', icon('arrow-right', 16)) : null;
-  const body = el('div', {},
-    top(),
-    el('div', { class: 'q-meta' }, el('span', { class: 'eyebrow', text: TYPE_NAME[q.type] || '' }),
-      q.points === 0 && SCORED.includes(q.type) ? el('span', { class: 'pill', text: 'Not scored' }) : null),
-    el('div', { class: 'q-display', style: { fontSize: 'clamp(1.2rem, 3.4vw, 1.8rem)' }, text: q.text }),
-    q.image ? el('img', { class: 'q-image', src: q.image, alt: '' }) : null,
-    input,
-    done ? feedback(q, done) : null,
-    nextBtn ? el('div', { class: 'pq-next' }, nextBtn) : null,
-  );
-  return body;
-}
-
-function feedback(q, done) {
-  let kind; let title; let detail = null;
-  if (done.correct === true) { kind = 'good'; title = 'Correct'; }
-  else if (done.correct === false) {
-    kind = 'bad'; title = 'Not quite';
-    if (q.type === 'short') detail = `Accepted answer${q.accepted.length > 1 ? 's' : ''}: ${q.accepted.join(' / ')}`;
-    else detail = `Correct answer: ${q.correct.map((i) => `${LETTERS[i]}. ${q.options[i]}`).join(', ')}`;
-  } else {
-    kind = 'neutral';
-    title = q.type === 'poll' ? 'Thanks. Polls have no right answer.' : q.type === 'open' ? 'Response noted' : 'No answer key for this one';
+  function paint() {
+    const done = run.answers[i];
+    const scored = done && done.correct !== null;
+    options?.update({ picked: done ? [].concat(done.value) : [...picked], locked: !!done, key: scored ? q.correct : null });
+    if (submit) {
+      submit.hidden = !!done;
+      submit.disabled = !picked.size;
+      submit.textContent = picked.size ? 'Check my answer' : 'Select your answers';
+    }
+    if (!options) {
+      if (done) input.replaceChildren(el('div', { class: 'typed ' + (scored ? (done.correct ? 'good' : 'bad') : '') }, el('span', { text: 'Your answer' }), el('b', { text: done.value })));
+      else if (!input.firstChild) {
+        const box = el('input', { class: 'input', maxlength: 200, placeholder: q.type === 'open' ? 'Type your response…' : 'Type your answer…', autocomplete: 'off', 'aria-label': 'Your answer' });
+        input.append(el('form', { class: 'text-answer', onsubmit: (e) => { e.preventDefault(); if (box.value.trim()) answer(box.value.trim()); } },
+          box, el('button', { class: 'btn primary', type: 'submit', text: q.type === 'open' ? 'Submit' : 'Check' })));
+        setTimeout(() => { if (box.isConnected) box.focus({ preventScroll: true }); }, 350);
+      }
+    }
+    onward.classList.toggle('primary', !!done);
+    onward.replaceChildren(last ? 'See my score' : done ? 'Next question' : 'Skip', icon('arrow-right', 16));
+    if (!done || foot.firstChild) return;
+    const banner = done.correct === true ? { kind: 'good', title: 'Correct' }
+      : done.correct === false ? { kind: 'bad', title: 'Wrong answer', detail: q.options.length ? 'The right answer is marked in green.' : '' }
+        : { kind: 'neutral', title: q.type === 'poll' ? 'Thanks. Polls have no right answer.' : q.type === 'open' ? 'Response noted' : 'No answer key for this one' };
+    foot.append(...[
+      q.type === 'short' && done.correct === false ? acceptedAnswer(q.accepted) : null,
+      resultBanner(banner),
+      q.explanation ? explanation(q.explanation) : null].filter(Boolean));
   }
-  return el('div', { class: `pfeed ${kind}`, role: 'status' },
-    el('span', { class: 'ic' }, icon(kind === 'good' ? 'check' : kind === 'bad' ? 'x' : 'info')),
-    el('div', {}, el('b', { text: title }),
-      detail ? el('div', { class: 'why', text: detail }) : null,
-      q.explanation ? el('div', { class: 'why' }, el('b', { style: { display: 'inline' }, text: 'Why: ' }), q.explanation) : null));
-}
 
-function refresh() { view().replaceChildren(question()); }
-
-function answer(value) {
-  const q = quiz.questions[run.i];
-  run.answers[run.i] = { value, correct: check(q, value) };
-  run.picked = new Set();
-  refresh();
-  $('#next')?.focus({ preventScroll: true });
-  $('.pfeed')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-}
-
-function next() {
-  if (run.i < quiz.questions.length - 1) { run.i++; swap(view(), question()); window.scrollTo({ top: 0, behavior: 'smooth' }); } else results();
+  paint();
+  return {
+    options,
+    onward,
+    el: el('div', {}, questionCard(q), input, foot,
+      el('div', { class: 'quiz-nav' },
+        el('button', { class: 'btn lg', type: 'button', disabled: i === 0, onclick: () => go(i - 1) }, icon('arrow-left', 16), 'Previous'),
+        el('span', { class: 'grow' }), onward)),
+  };
 }
 
 function results() {
   showBottomAd(true);
   history.replaceState(null, '', location.pathname);
-  const scored = run.answers.filter((a) => a && a.correct !== null);
-  const right = scored.filter((a) => a.correct).length;
+  // skipped questions count as not correct
+  const scored = quiz.questions.filter((q) => check(q, q.type === 'short' ? '' : []) !== null);
+  const right = run.answers.filter((a) => a?.correct).length;
   const pct = scored.length ? Math.round((right / scored.length) * 100) : 0;
+  const { answers } = run;
+  run = null;
   const msg = !scored.length ? 'All done' : pct === 100 ? 'Perfect score!' : pct >= 80 ? 'Great work' : pct >= 50 ? 'Good effort' : 'Keep practising';
   const ring = el('div', { class: 'score-ring', style: { '--p': 0 } }, el('div', {}, el('b', { text: scored.length ? `${pct}%` : '✓' }), el('small', { text: scored.length ? `${right} of ${scored.length}` : '' })));
   requestAnimationFrame(() => animateRing(ring, pct));
@@ -221,14 +224,14 @@ function results() {
     el('details', { style: { marginTop: '22px', textAlign: 'left' } },
       el('summary', { style: { cursor: 'pointer', fontWeight: 600 }, text: 'Review answers' }),
       el('div', { class: 'review' }, quiz.questions.map((q, i) => {
-        const a = run.answers[i];
+        const a = answers[i];
         const kind = a?.correct === true ? 'good' : a?.correct === false ? 'bad' : 'neutral';
         const key = q.type === 'short' ? q.accepted.join(' / ') : q.correct.map((c) => q.options[c]).join(', ');
-        const mine = a ? (q.options.length ? [].concat(a.value).map((v) => q.options[v]).join(', ') : a.value) : '—';
+        const mine = a ? (q.options.length ? [].concat(a.value).map((v) => q.options[v]).join(', ') : a.value) : 'skipped';
         return el('div', { class: `review-item ${kind}` },
           el('span', { class: 'ic' }, icon(kind === 'good' ? 'check' : kind === 'bad' ? 'x' : 'dots')),
           el('div', {}, el('div', { text: `${i + 1}. ${q.text}` }),
-            el('div', { class: 'ans', text: `You: ${mine}${kind === 'bad' && key ? ` · Answer: ${key}` : ''}` })));
+            el('div', { class: 'ans', text: `You: ${mine}${kind !== 'good' && key ? ` · Answer: ${key}` : ''}` })));
       }))),
   ), el('div', { class: 'ad-section ad-mid' }, el('div', { class: 'ad-slot content', 'data-slot': 'content' })));
   mountAds(view());
@@ -244,12 +247,13 @@ function animateRing(ring, pct) {
   requestAnimationFrame(step);
 }
 
-// keyboard: A–J pick an option, Enter goes on
+// keyboard: A–J pick an option, Enter goes on, arrows move between questions
 document.addEventListener('keydown', (e) => {
-  if (!run || e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, select, .modal')) return;
-  if (e.key === 'Enter' && $('#next')) { e.preventDefault(); $('#next').click(); return; }
-  const b = document.querySelector(`.answer[data-key="${e.key.toUpperCase()}"]:not(:disabled)`);
-  if (b && e.key.length === 1) b.click();
+  if (!run || e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.target.closest('input, textarea, select, .modal')) return;
+  if (e.key === 'ArrowLeft') return go(run.i - 1);
+  if (e.key === 'ArrowRight') return go(run.i + 1);
+  if (e.key === 'Enter' && !e.target.closest('button, a') && run.answers[run.i]) { e.preventDefault(); return go(run.i + 1); }
+  if (e.key.length === 1) run.current.options?.el.querySelector(`[data-key="${CSS.escape(e.key.toUpperCase())}"]:not(:disabled)`)?.click();
 });
 
 async function init() {
